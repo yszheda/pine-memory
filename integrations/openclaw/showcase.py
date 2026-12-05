@@ -769,7 +769,7 @@ class Showcase:
             result = run.lookup(request, self.db, None)
             self.record(request, result)
             if data.get("compare") is True and not before:
-                for item in result.get("results", []):
+                for item in self.calls[-1]["result"].get("results", []):
                     if item.get("more") and item.get("records"):
                         request = dict(items=[item["item"]], before=[item["records"][0]["cursor"]])
                         self.record(request, run.lookup(request, self.db, None))

@@ -135,7 +135,9 @@ def variants(item):
 
 CURRENT = re.compile(r"\b(?:currently|right now|still (?:is|are|in|on|at|by|beside|there)|"
                      r"current location|definitely|certainly|guaranteed|is now|are now)\b", re.I)
-PHOTO = re.compile(r"(?:#|\bphoto\s*:?\s*#?)\s*(\d+)", re.I)
+# Bare numbers can be part of a location. Whole-clause matching below
+# still requires every bare citation to match that item's evidence.
+PHOTO = re.compile(r"\bphoto\s*:?\s*#?\s*(\d+)", re.I)
 REMINDERS = {"items may have moved", "the items may have moved", "these are historical records",
              "these are past records", "locations may have changed"}
 
@@ -223,4 +225,7 @@ MESSAGES = {
 def message(value):
     if not value or value.isascii():
         return value
+    limit = re.fullmatch(r"请填写有效文字，最多 (\d+) 个字符", value)
+    if limit:
+        return f"Enter valid text of up to {limit[1]} characters."
     return MESSAGES.get(value, "Could not complete this request. Check the details and connection.")

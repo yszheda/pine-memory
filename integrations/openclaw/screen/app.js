@@ -299,6 +299,11 @@ function choose(i, automatic=true) {
   syncPhoto();
 }
 function displayQuestion(q) {
+  const previous=q.match(/^Find the previous record for (.+) (?:using (photo|placement):(\d+) as before\.|before (photo|placement):(\d+)\. Pass that cursor in before\.)$/);
+  if(previous) {
+    const [,name,a,id,b,otherId]=previous;
+    return name+' · Before '+((a||b)==='photo'?'photo':'location note')+' #'+(id||otherId);
+  }
   return q.replace(/^查「(.+)」在记录 (photo|placement):(\d+) 之前的上一次位置。用该记录作为 before。$/,
     (_,name,kind,id)=>name+' · '+(kind==='photo'?t('照片','Photo'):t('位置记录','Location note'))+' #'+id+t(' 之前',' · earlier'));
 }

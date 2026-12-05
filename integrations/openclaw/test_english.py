@@ -43,6 +43,26 @@ class EnglishProjection(unittest.TestCase):
         self.assertEqual(screen.question, "earbuds")
         self.assertEqual(screen.calls[0]["result"]["results"][0]["records"][0]["photo_id"], 42)
 
+    def test_numbered_locations_and_false_citations(self):
+        screen = Showcase("offline", db=self.db)
+        screen.submit({"lang": "en"})
+        for place in ("Booth #12 desk", "Room #402"):
+            screen.submit({"items": ["badge"], "place": place})
+            items = screen.calls[0]["result"]["results"]
+            reply = english.summary(screen.calls)
+            self.assertIn(place, reply)
+            self.assertTrue(english.verified(reply, items))
+            for fake in (" #99", " photo #99"):
+                self.assertFalse(english.verified(reply.replace(place, place + fake), items))
+
+    def test_localized_followup_and_length_error(self):
+        screen = Showcase("offline", db=self.db)
+        screen.submit({"lang": "en"})
+        screen.submit({"items": ["recent photo item"], "compare": True})
+        self.assertEqual(screen.calls[1]["request"]["items"], ["black earbuds"])
+        self.assertEqual(screen.calls[1]["result"]["results"][0]["records"][0]["photo_id"], 41)
+        self.assertIn("120 characters", screen.message("请填写有效文字，最多 120 个字符"))
+
     def test_english_checklist_choices_and_recent_photo(self):
         screen = Showcase("offline", db=self.db)
         screen.submit({"lang": "en"})

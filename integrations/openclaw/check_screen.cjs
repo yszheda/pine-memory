@@ -101,6 +101,11 @@ async function check() {
     const errors=[];
     page.on('pageerror',e=>errors.push(e.message));
     await page.goto(url);
+    assert.deepEqual(await page.evaluate(()=>[
+      displayQuestion('Find the previous record for earbuds using photo:42 as before.'),
+      displayQuestion('Find the previous record for work badge before placement:7. Pass that cursor in before.'),
+      displayQuestion('Where is my badge?')
+    ]),['earbuds · Before photo #42','work badge · Before location note #7','Where is my badge?']);
     const click=text=>page.getByText(text,{exact:true}).click();
     const shows=text=>page.locator('#detail').filter({hasText:text}).waitFor();
     const search=async text=>{
