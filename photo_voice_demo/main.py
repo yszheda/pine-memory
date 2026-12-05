@@ -12,9 +12,11 @@ import textwrap
 import unicodedata
 from contextlib import closing, contextmanager
 from datetime import datetime
+from functools import lru_cache
 from pathlib import Path
 from maix import app, camera, display, err, image, touchscreen
 
+import app_locale
 import map_client
 import memory_store
 import voice_greeting
@@ -31,6 +33,11 @@ SAMPLE_RATE = 48000
 SPEAKER = "hw:CARD=Audio,DEV=1"
 POINT_LOOK_TIMEOUT = 22
 PLAYBACK_LEAD = bytes(SAMPLE_RATE // 2)
+
+
+@lru_cache(maxsize=256)
+def label_width(label):
+    return image.string_size(label, font=FONT_NAME).width()
 
 
 def _play_point_cue():
@@ -207,6 +214,7 @@ class Demo:
         self.accent = image.Color.from_rgb(93, 233, 183)
         err.check_raise(image.load_font(FONT_NAME, FONT, 24), "Cannot load Chinese font")
         self.history = HistoryUI(self)
+        self.language = app_locale.read()
         self.learner = ObjectLearner()
         self.observer = None
         self.desk_saved = 0
@@ -220,7 +228,13 @@ class Demo:
         from wake import WakeListener
         listener = getattr(self, "_wake_listener", None)
         if listener is None:
-            listener = self._wake_listener = WakeListener(allow_point=True, warm_point=True)
+            options = {}
+            if app_locale.english(self):
+                from stream_wake import english_available
+                if not english_available():
+                    return None
+                options["language"] = "en"
+            listener = self._wake_listener = WakeListener(allow_point=True, warm_point=True, **options)
         else:
             listener.resume()
         return listener
@@ -247,6 +261,16 @@ class Demo:
         play_point_cue()
         self.draw("已听到，正在看你指的地方…")
 
+    def switch_language(self):
+        language = "zh" if app_locale.english(self) else "en"
+        # Closing waits for the previous process to exit before the new locale
+        # can launch its model. A paused worker still owns its model memory.
+        self.stop_wake()
+        self.wake_ready = False
+        app_locale.save(language)
+        self.language = language
+        return "已切换到中文" if language == "zh" else "Switched to English"
+
     def toggle_wake(self):
         if self.wake_enabled:
             WAKE_FLAG.unlink(missing_ok=True)
@@ -267,11 +291,24 @@ class Demo:
         return ""
 
     def text(self, canvas, x, y, text, scale=1.0):
+        text = self.label(text)
+        if app_locale.english(self) and text:
+            scale = min(scale, max(0.58, (self.width - x - 12) / max(1, label_width(text))))
         canvas.draw_string(x, y, text, image.COLOR_WHITE, scale=scale, font=FONT_NAME)
 
+    def label(self, value):
+        return app_locale.translate(getattr(self, "language", "zh"), value)
+
     def button(self, canvas, label, x, y, width, height):
+        label = self.label(label)
         canvas.draw_rect(x, y, width, height, self.accent, 1)
         # Keep long history rows left-aligned and short touch targets centered.
+        if app_locale.english(self):
+            measured = max(1, label_width(label))
+            scale = min(1 if height >= 50 else .82, (width - 18) / measured)
+            offset = max(9, int((width - measured * scale) / 2)) if width <= 302 else 9
+            self.text(canvas, x + offset, y + (height - 24) // 2, label, scale)
+            return
         units = sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in label)
         scale = 1.0 if height >= 50 and units * 12 <= width - 18 else 0.82
         offset = max(9, int((width - units * 12 * scale) / 2)) if width <= 302 else 9
@@ -330,15 +367,17 @@ class Demo:
             ("关闭唤醒" if self.wake_enabled else "开启唤醒", 20, 166, 178, 64),
             ("退出应用", 20, 379, 178, 64),
             ("关闭免确认" if self.hands_free_desk else "语音免确认", 20, 254, 178, 64),
+            ("中文" if app_locale.english(self) else "English", 20, 325, 178, 46),
         ], [
             (215, 76, "给物品拍样本、起名，以后尝试认出它。"),
             (215, 109, "要记位置，点语音说「记住钥匙在玄关」。"),
             (215, 181, "开启后，可在取景时说「你好松果」。"),
             (215, 251, "说「开始桌面观察」后，免去点屏确认。"),
             (215, 287, "仅本次打开应用有效。对话中可说停止观察。"),
+            (215, 334, "App language / 应用语言"),
             (215, 395, "停止拍摄和监听，返回系统桌面。"),
         ])
-        return {1: "teach", 2: "wake", 3: "exit", 4: "hands_free"}.get(choice)
+        return {1: "teach", 2: "wake", 3: "exit", 4: "hands_free", 5: "language"}.get(choice)
 
     def toggle_hands_free(self):
         if self.hands_free_desk:
@@ -377,7 +416,7 @@ class Demo:
                 canvas = frame.resize(self.width, self.height)
         canvas.draw_rect(0, 0, self.width, 60 if preview else 52, self.background, -1)
         if not preview:
-            canvas.draw_string(18, 11, "松果记忆", self.accent, font=FONT_NAME)
+            canvas.draw_string(18, 11, self.label("松果记忆"), self.accent, font=FONT_NAME)
         if preview:
             for label, x, width, _ in self.header_buttons():
                 self.button(canvas, label, x, 3, width, 54)
@@ -385,20 +424,27 @@ class Demo:
             listening = self.wake_enabled and getattr(self, "wake_ready", False)
             label = ("你好松果 · 指物会上传一张并记位置" if listening else
                      "正在恢复唤醒监听…" if self.wake_enabled else "点语音对话说「记住钥匙在玄关」· 唤醒已关")
+            if app_locale.english(self) and self.wake_enabled and not listening:
+                from stream_wake import english_available
+                if not english_available():
+                    label = "Tap Voice to talk. English wake is unavailable."
             if self.teaching:
                 label = "取样时暂停唤醒和桌面观察 · 取消可回到取景"
             color = image.Color.from_rgb(86, 174, 255) if listening else image.Color.from_rgb(165, 175, 185)
             canvas.draw_rect(14, 74, 16, 16, color, -1)
             self.text(canvas, 42, 69, label, 0.82 if self.hands_free_desk else 0.92)
             if self.hands_free_desk:
-                canvas.draw_string(493, 69, "观察免确认", self.accent, scale=0.85, font=FONT_NAME)
+                canvas.draw_string(493, 69, self.label("观察免确认"), self.accent, scale=0.85, font=FONT_NAME)
             if self.teaching:
                 self.text(canvas, 175, 17, "教它认物 · 保存外观和名字", 0.88)
                 size = min(self.width, self.height) // 2
                 canvas.draw_rect((self.width - size) // 2, (self.height - size) // 2,
                                  size, size, self.accent, 2)
         pin = preview and not self.teaching
-        lines = textwrap.wrap(status, width=17 if pin else max(10, (self.width - 36) // 24))
+        status, detail = self.label(status), self.label(detail)
+        line_width = (34 if pin else max(20, (self.width - 36) // 12)) if app_locale.english(self) else (
+            17 if pin else max(10, (self.width - 36) // 24))
+        lines = textwrap.wrap(status, width=line_width)
         if len(lines) > 4:
             lines = lines[:4]
             lines[-1] = lines[-1][:-1] + "…"
@@ -420,7 +466,7 @@ class Demo:
     def wear_screen(self, count):
         canvas = image.Image(self.width, self.height)
         canvas.draw_rect(0, 0, self.width, self.height, self.background, -1)
-        canvas.draw_string(30, 44, "● 随身拍正在选照片", image.Color.from_rgb(255, 115, 115),
+        canvas.draw_string(30, 44, self.label("● 随身拍正在选照片"), image.Color.from_rgb(255, 115, 115),
                            scale=1.4, font=FONT_NAME)
         self.text(canvas, 30, 116, f"本次已保存 {count} 张 · 照片留在本机")
         if self.wake_enabled:
@@ -504,8 +550,12 @@ class Demo:
         return play_wav(wav, self.touch)
 
     def speak_saved_point(self, message, frame):
-        pcm = voice_greeting.saved_pcm()
-        detail = message.removeprefix("记住了，")
+        if app_locale.english(self):
+            pcm = voice_greeting.saved_pcm(voice_greeting.ENGLISH_SAVED_CACHE)
+            detail = message.removeprefix("Saved. ")
+        else:
+            pcm = voice_greeting.saved_pcm()
+            detail = message.removeprefix("记住了，")
         if pcm is None or detail == message:
             return self.speak(message, frame)
         if app.need_exit():
@@ -533,16 +583,20 @@ class Demo:
         except Exception as exc:
             print(f"Local item matching failed: {exc}", flush=True)
         try:
-            sentence = map_client.describe(jpeg)
+            if app_locale.english(self):
+                sentence = map_client.describe(jpeg, map_client.ENGLISH_DESCRIPTION)
+            else:
+                sentence = map_client.describe(jpeg)
         except map_client.MapError as exc:
             with db:
                 db.execute("UPDATE captures SET status = 'vision_failed', error = ? WHERE id = ?",
                            (str(exc), capture_id))
             print(f"Capture {capture_id}: {exc}", flush=True)
-            return f"{exc} · 照片已保存"
+            return app_locale.select(self, f"{exc} · 照片已保存", "Description failed. The photo was saved.")
 
         if known:
-            sentence = f"画面中央可能是你教过的{known}。{sentence}"
+            sentence = app_locale.select(self, f"画面中央可能是你教过的{known}。{sentence}",
+                                         f"The object in the center may be your saved sample, {known}. {sentence}")
         with db:
             db.execute("UPDATE captures SET status = 'described', description = ?, tags = ? WHERE id = ?",
                        (sentence, known or "", capture_id))
@@ -631,16 +685,16 @@ class Demo:
         from observation import decode_photo
         if shot is None:
             return "没有可用画面，请再指一次"
-        session = finger_memory.Session()
+        session = finger_memory.Session(language="en") if app_locale.english(self) else finger_memory.Session()
         try:
             frame = decode_photo(shot.jpeg)
             self.draw("正在看你指的物品和位置…", "单张画面发给 ModelBest · 轻触取消", frame.copy())
             notice, identified = point_recognition(self, session, shot)
             if notice:
-                return notice
+                return self.label(notice)
             _, result = session.finish_quick(identified)
         except Exception:
-            message = "这次识别没完成，没有保存，请稍后再试。"
+            message = self.label("这次识别没完成，没有保存，请稍后再试。")
             try:
                 self.speak(message, decode_photo(shot.jpeg))
             except Exception:
@@ -649,15 +703,16 @@ class Demo:
         message = result["message"]
         saved = result["status"] == "saved"
         if not saved and session.object is None:
-            message = "没看清，还没保存。请靠近一点，再说「松果，帮我记住这个放在这里」。"
+            message = self.label("没看清，还没保存。请靠近一点，再说「松果，帮我记住这个放在这里」。")
         try:
             if saved:
                 self.speak_saved_point(message, frame)
             else:
-                self.speak(message if session.object is None else message+"稍等，接通语音后请回答。",frame)
+                wait = app_locale.select(self, "稍等，接通语音后请回答。", " Wait for voice to connect before answering.")
+                self.speak(message if session.object is None else message + wait, frame)
         except Exception:
             if saved:
-                return message+" · 播报失败"
+                return message + app_locale.select(self, " · 播报失败", " · audio unavailable")
         if saved or session.object is None:
             return message
         self.stop_wake()
@@ -670,6 +725,7 @@ class Demo:
             self.stop_wake()
 
     def run_main(self):
+        print("Pine UI language", getattr(self, "language", "zh"), flush=True)
         self.draw("正在启动取景…")
         with device_busy(), closing(memory_store.connect()) as db:
             notice = ""
@@ -693,6 +749,8 @@ class Demo:
                             continue
                     if action == "remember_view":
                         notice = self.remember_view()
+                    elif action == "language":
+                        notice = self.switch_language()
                     elif action == "hands_free":
                         notice = self.toggle_hands_free()
                     elif action == "wake":

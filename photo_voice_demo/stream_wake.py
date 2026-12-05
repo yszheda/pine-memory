@@ -9,6 +9,7 @@ from tempfile import NamedTemporaryFile
 import unicodedata
 
 ROOT = Path("/root/.local/share/photo_voice_demo/kws")
+ENGLISH_ROOT = ROOT.parent / "kws-en/model"
 MODEL_VERSION = "epoch-12-avg-2-chunk-16-left-64.int8.onnx"
 SAMPLE_RATE = 16000
 BLOCK_BYTES = 6400
@@ -17,8 +18,14 @@ POINT_KEYWORD = "松果帮我记住这个放在这里"
 POINT_SILENCE = .70
 
 
-def model_files():
-    return {name: str(ROOT / f"{name}-{MODEL_VERSION}") for name in ("encoder", "decoder", "joiner")}
+def model_files(root=None):
+    root = root or ROOT
+    return {name: str(root / f"{name}-{MODEL_VERSION}") for name in ("encoder", "decoder", "joiner")}
+
+
+def english_available():
+    return (ROOT / "lib/sherpa_onnx").is_dir() and all(
+        Path(path).is_file() for path in (*model_files(ENGLISH_ROOT).values(), ENGLISH_ROOT / "tokens.txt"))
 
 
 def detector(allow_point=False):
@@ -212,16 +219,23 @@ def listen(parent_pid, heartbeat=lambda: None, checking=lambda active: None, *, 
     return record(parent_pid, decoder, heartbeat)
 
 
-def listen_warm(parent_pid, control, notify):
-    from one_pass_wake import OnePass, recognizer
+def listen_warm(parent_pid, control, notify, *, language="zh"):
+    from one_pass_wake import OnePass, english_command, recognizer
 
-    model = recognizer(ROOT, model_files())
+    if language == "en":
+        if not english_available():
+            return
+        model = recognizer(ENGLISH_ROOT, model_files(ENGLISH_ROOT), library=ROOT / "lib")
+        decision = english_command
+    else:
+        model = recognizer(ROOT, model_files())
+        decision = None
     command = None
     while os.getppid() == parent_pid:
         if command is None:
             command = os.read(control, 4096)[-1:]
         if command == b"L":
-            result = record(parent_pid, OnePass(model), notify, control)
+            result = record(parent_pid, OnePass(model, decision), notify, control)
             if result is None:  # Recorder failure should retry, rather than appearing ready.
                 return
             if result in (POINT_KEYWORD, WAKE_KEYWORD):

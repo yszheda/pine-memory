@@ -31,6 +31,66 @@ async function stop(server) {
     await stopped;
   }
 }
+async function englishOnly(page) {
+  assert.equal(await page.locator('html').getAttribute('lang'),'en');
+  const text=await page.locator('body').innerText();
+  assert.doesNotMatch(text.replace('中文',''),/\p{Script=Han}/u);
+  assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+}
+async function capture(page,name) {
+  if(process.env.PINE_SCREEN_ARTIFACTS) await page.screenshot({
+    path:path.join(process.env.PINE_SCREEN_ARTIFACTS,name+'.png'),fullPage:true
+  });
+}
+async function englishOffline(page) {
+  const click=name=>page.getByRole('button',{name,exact:true}).click();
+  const shows=(selector,text)=>page.locator(selector).filter({hasText:text}).waitFor();
+  await page.setViewportSize({width:1366,height:768});
+  await click('EN');
+  await shows('#pairCards','blue notebook');
+  await englishOnly(page);
+  await capture(page,'english-offline-comparison');
+  await page.reload();
+  await shows('#pairCards','yellow mug');
+  await page.setViewportSize({width:390,height:844});
+  await englishOnly(page);
+  await capture(page,'english-mobile');
+  await click('Packing list');
+  await page.selectOption('#checklistPreset','work');
+  assert.equal(await page.inputValue('#checklistText'),'keys\nbadge\numbrella\nearbuds');
+  await englishOnly(page);
+  await click('Check items');
+  await shows('#checklistItems','Which one?');
+  await shows('#checklistItems','No record');
+  await click('badge');
+  await shows('#detail','work bag');
+  await englishOnly(page);
+  await click('Where are my keys?');
+  await click('Find car keys');
+  await shows('#detail','coat pocket');
+  await click('What did I just save?');
+  await shows('#detail','yellow mug');
+  await click('＋ Add a location');
+  await englishOnly(page);
+  await click('Cancel');
+  await page.locator('#challenge summary').click();
+  await click('See a sample memory journal');
+  await shows('#englishJournal','earbuds');
+  await englishOnly(page);
+  await click('Close journal');
+  await page.locator('#modelGuide summary').click();
+  await shows('#modelGuide','two-way voice');
+  await englishOnly(page);
+  await page.fill('#q','Where did I leave my earbuds the last two times?');
+  await click('Search');
+  await shows('#pairCards','blue notebook');
+  await click('中文');
+  await shows('#mode','离线演练');
+  assert.equal(await page.locator('html').getAttribute('lang'),'zh-CN');
+  await click('出门清单');
+  assert.equal(await page.inputValue('#checklistText'),'耳机\n工牌\n充电宝');
+  await page.locator('#cancelChecklist').click();
+}
 async function check() {
   const server = start(['showcase.py']);
   let browser;
@@ -109,11 +169,93 @@ async function check() {
     await page.getByRole('button',{name:'关闭手账'}).click();
     await page.locator('#modelGuide summary').click();
     assert.match(await page.locator('#modelActivity').innerText(),/本机演练数据/);
+    await englishOffline(page);
     assert.deepEqual(errors,[]);
     console.log('Offline projection passed');
+    await verifyEnglishNotes(browser);
     await verifyProjection(browser);
   } finally {
     if(browser) await browser.close();
+    await stop(server);
+  }
+}
+
+async function verifyEnglishNotes(browser) {
+  const server=start(['-c',String.raw`
+from pathlib import Path
+from types import SimpleNamespace
+import json, tempfile
+import english, run
+from showcase import Showcase, serve
+
+with tempfile.TemporaryDirectory() as folder:
+    db = Path(folder) / "notes.sqlite"
+    run.fixture(db)
+    def ask(question, turn):
+        if screen.may_propose(turn):
+            proposal = json.loads(question[question.index("{"):])
+            screen.propose_note(turn, proposal)
+            return SimpleNamespace(returncode=0, stdout=b"{}")
+        request = {"items":["earbuds", "badge", "umbrella"]}
+        index = screen.start_lookup(turn, request)
+        result = english.localize(run.lookup(request, db, None), sample=True)
+        screen.complete_lookup(turn, index, result)
+        text = "\n".join(item["display_line"] for item in result["results"])
+        return SimpleNamespace(returncode=0, stdout=json.dumps({"meta":{
+            "finalAssistantVisibleText":text,"completion":{"finishReason":"stop"},
+            "terminalReply":{"disposition":"visible","text":text}
+        }}).encode())
+    screen = Showcase("model",ask=ask,note_db=db)
+    serve(screen)
+`]);
+  let page;
+  try {
+    const url=await address(server);
+    page=await browser.newPage({viewport:{width:1366,height:768}});
+    page.setDefaultTimeout(12000);
+    const click=name=>page.getByRole('button',{name,exact:true}).click();
+    const shows=(selector,text)=>page.locator(selector).filter({hasText:text}).waitFor();
+    const errors=[];
+    page.on('pageerror',e=>errors.push(e.message));
+    await page.goto(url);
+    await click('EN');
+    await click('Find my earbuds, badge and umbrella');
+    await shows('#answerTitle','OpenClaw answer');
+    await shows('#answerText','spoken note');
+    assert.doesNotMatch(await page.locator('#answerText').innerText(),/note note/i);
+    await englishOnly(page);
+    await capture(page,'english-mixed-fixture');
+    await click('Try adding a note');
+    await englishOnly(page);
+    await page.fill('#noteItem','earbuds');
+    await page.fill('#notePlace','in the green tray');
+    await click('Draft note');
+    await shows('#noteDetails','Draft only');
+    await englishOnly(page);
+    page.once('dialog',dialog=>dialog.dismiss());
+    await click('中文');
+    await click('Confirm and save');
+    await shows('#noteDetails','green tray');
+    await click('Verify saved note');
+    await shows('#noteDetails','Verified');
+    await englishOnly(page);
+    // A second tab changes the server language. Polling must clear the receipt,
+    // reset note permissions and restore all form labels in the first tab.
+    const other=await browser.newPage();
+    await other.goto(url);
+    await other.locator('#zh').click();
+    await shows('#mode','合成记录');
+    assert(await page.locator('#noteProposal').isHidden());
+    await shows('#noteEntry','开启补记演练');
+    await other.close();
+    await click('EN');
+    await click('Find my earbuds, badge and umbrella');
+    await shows('#answerText','green tray');
+    await englishOnly(page);
+    assert.deepEqual(errors,[]);
+    console.log('English notes and shared-session switch passed');
+  } finally {
+    if(page) await page.close();
     await stop(server);
   }
 }
@@ -123,7 +265,7 @@ async function verifyProjection(browser) {
 from pathlib import Path
 import json, subprocess, tempfile, time
 from types import SimpleNamespace
-import run
+import run, english
 from showcase import Showcase, serve
 
 with tempfile.TemporaryDirectory() as folder:
@@ -132,6 +274,23 @@ with tempfile.TemporaryDirectory() as folder:
     def ask(question, turn):
         screen.model_started(turn)
         time.sleep(.8)
+        if screen.lang == "en":
+            lines = []
+            request = {"items": ["earbuds"]}
+            for step in range(2):
+                index = screen.start_lookup(turn, request)
+                result = english.localize(run.lookup(request, db, None), sample=True)
+                screen.complete_lookup(turn, index, result)
+                item = result["results"][0]
+                lines.append(item["display_line"])
+                request = {"items": ["earbuds"], "before": [item["records"][0]["cursor"]]}
+            text = "\n".join(lines + ["Items may have moved."])
+            if question == "Wrong location":
+                text = "The earbuds are still in the kitchen."
+            return SimpleNamespace(returncode=0, stdout=json.dumps({
+                "meta": {"finalAssistantVisibleText": text, "completion": {"finishReason": "stop"},
+                         "terminalReply": {"disposition": "visible", "text": text}}
+            }).encode())
         if question == "跳过工具":
             return SimpleNamespace(returncode=0, stdout=b"{}")
         items = ["雨伞"] if question == "未匹配" else ["耳机"]
@@ -357,6 +516,52 @@ with tempfile.TemporaryDirectory() as folder:
     await page.getByRole('button',{name:'收起对比'}).click();
     await is('#visual','原图已隐藏').waitFor();
     assert.equal(await page.locator('#autoPhoto').isChecked(),false);
+    // Switching the shared projection session must close late photos and clear consent.
+    await page.setViewportSize({width:1366,height:768});
+    await page.locator('#autoPhoto').check();
+    await page.locator('#zh[aria-pressed=true]').waitFor();
+    await page.locator('#en').click();
+    await is('#mode','Camera records').waitFor();
+    assert.equal(await page.locator('#autoPhoto').isChecked(),false);
+    assert.equal(await page.locator('#visual img').count(),0);
+    const beforeEnglish=photos.length;
+    await page.getByRole('button',{name:'Compare two earbud locations'}).click();
+    await page.locator('#zh:disabled').waitFor();
+    await is('#answerTitle','OpenClaw answer').waitFor();
+    await is('#pairCards','yellow mug').waitFor();
+    assert.equal(await pair.locator('.photo-placeholder').count(),2);
+    assert.equal(photos.length,beforeEnglish);
+    await englishOnly(page);
+    await capture(page,'english-live-fixture');
+    await pair.getByRole('button',{name:'Show photo'}).first().click();
+    await pair.getByRole('button',{name:'Hide pointer'}).click();
+    await search('Wrong location');
+    await is('#answerTitle','From pine_recall').waitFor();
+    assert.doesNotMatch(await page.locator('#answerText').innerText(),/kitchen/);
+    await englishOnly(page);
+    await page.locator('#zh').click();
+    await is('#mode','相机记录').waitFor();
+    assert(await pair.isHidden());
+    assert.equal(await page.locator('#visual img').count(),0);
+    // Simulate two language switches between polls in another tab. The final
+    // language is unchanged, but automatic photo consent must still expire.
+    await page.locator('#autoPhoto').check();
+    let resume;
+    const held=new Promise(resolve=>{resume=resolve;});
+    await page.route('**/state',async route=>{await held; await route.continue();});
+    const other=await browser.newPage();
+    try {
+      await other.goto(url);
+      await other.locator('#en').click();
+      await other.locator('html[lang=en]').waitFor();
+      await other.locator('#zh').click();
+      await other.locator('html[lang=zh-CN]').waitFor();
+    } finally {
+      resume();
+      await other.close();
+    }
+    await page.waitForFunction(()=>!document.querySelector('#autoPhoto').checked);
+    await page.unroute('**/state');
     assert.deepEqual(errors,[]);
     console.log('Online projection fixture passed');
   } finally {

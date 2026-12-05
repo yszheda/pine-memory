@@ -61,6 +61,27 @@ class FindItems(unittest.TestCase):
         self.assertEqual(reader.safe_query(dict(items=[""],cursors=[]),self.path)["status"],"invalid_request")
         self.assertTrue(reader.query(["耳机"],[],1,self.path)["results"][0]["more"])
 
+    def test_english_names_and_chinese_aliases_reach_the_same_records(self):
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.executemany("INSERT INTO placements VALUES(?,?,?,'2026-12-05','spoken')", [
+                (3, "家门钥匙", "entry"), (4, "car keys", "pocket"),
+                (5, "移动电源", "bag"), (6, "coffee mug", "desk"),
+                (7, "keyboard", "office"), (8, "mugshot", "album"),
+            ])
+        def find(*items):
+            return reader.query(items, [], path=self.path)["results"]
+        keys, house, car, power, mug, badge = find(
+            "my keys", "House Keys", "车钥匙", "POWER BANK", "水杯", "badge")
+        self.assertEqual(keys["status"], "ambiguous")
+        self.assertCountEqual(keys["choices"], ["家门钥匙", "car keys"])
+        for result, index in zip((house, car, power, mug, badge), (3, 4, 5, 6, 1)):
+            self.assertEqual([r["cursor"] for r in result["records"]], [f"placement:{index}"])
+        self.assertEqual(find("充电宝", "mug"), [
+            dict(power, item="充电宝"), dict(mug, item="mug")])
+        recent, = find("Recent Photo Item")
+        self.assertEqual(recent["status"], "not_found")
+        self.assertEqual(recent["item"], "Recent Photo Item")
+
     def test_aliases_work_in_both_directions_with_case_and_spacing(self):
         with closing(sqlite3.connect(self.path)) as db, db:
             db.execute("INSERT INTO placements VALUES(3,'ＡＩＲ　Ｐｏｄｓ','床头柜','2026-12-05','spoken')")

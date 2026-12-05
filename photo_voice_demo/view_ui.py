@@ -3,11 +3,13 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import datetime
 import sqlite3
+import textwrap
 import time
 
 from maix import app, camera, image
 
 import memory_store
+import app_locale
 import view_memory
 from history_ui import recent_names
 from observation import jpeg_bytes
@@ -76,8 +78,9 @@ def suggest(demo, frame, marked, point, spoken):
     # camera, UI or database. Only the foreground review can save a result.
     worker = ThreadPoolExecutor(max_workers=1)
     try:
+        options = {"language": "en"} if app_locale.english(demo) else {}
         job = worker.submit(view_memory.propose, jpeg_bytes(focus(frame, *point)), jpeg_bytes(frame), *point,
-                            marked.width(), marked.height(), spoken)
+                            marked.width(), marked.height(), spoken, **options)
         demo.draw("正在看你选的物品和周围的位置…", "轻触跳过等待，改为手填。图片可能已发送。", marked.copy())
         held = demo.touch.read()[2]
         while not job.done() and not app.need_exit():
@@ -101,10 +104,11 @@ def suggest(demo, frame, marked, point, spoken):
 
 
 def edit(ui, db, key, old):
-    names = recent_names(db) if key == "item" else PLACES
+    language = getattr(ui.demo, "language", "zh")
+    names = recent_names(db, language) if key == "item" else [app_locale.translate(language, value) for value in PLACES]
     labels = names[:9]
     buttons = [("返回", 519, 4, 110, 50), ("用键盘修改", 20, 390, 180, 60)]
-    buttons.extend((name[:9], 17+i%3*204, 126+i//3*77, 194, 62)
+    buttons.extend((name[:18 if language == "en" else 9], 17+i%3*204, 126+i//3*77, 194, 62)
                    for i,name in enumerate(labels))
     title = "这是什么？" if key == "item" else "放在哪里？"
     choice = ui.screen(title, buttons, [(18, 72, "当前填写　" + (old[:21] or "空")),
@@ -112,14 +116,16 @@ def edit(ui, db, key, old):
     if not choice:
         return old
     if choice == 1:
-        value = ui.keyboard(title, old, maximum=view_memory.LIMITS[key])
+        limits = view_memory.ENGLISH_LIMITS if language == "en" else view_memory.LIMITS
+        value = ui.keyboard(title, old, maximum=limits[key])
         return old if value is None else value
     return labels[choice-2]
 
 
 def review(ui, db, marked, values, note):
+    language = getattr(ui.demo, "language", "zh")
     while not app.need_exit():
-        valid = view_memory.hints(**values)
+        valid = view_memory.hints(**values, language=language)
         item, place = values["item"], values["place"]
         buttons = [("取消", 519, 3, 110, 50), ("改物品", 485, 262, 134, 51),
                    ("改位置", 485, 326, 134, 51), ("重拍", 20, 410, 118, 56)]
@@ -127,7 +133,12 @@ def review(ui, db, marked, values, note):
             buttons.append(("确认记住", 400, 410, 218, 56))
         lines = [(18, 222, note[:29]), (18, 277, "物品  " + (item[:17] or "请点右侧填写")),
                  (18, 337, "位置  " + (place[:17] or "请点右侧填写"))]
-        if len(item)>17 or len(place)>17:
+        if language == "en":
+            lines = [(18, 222, app_locale.translate(language, note))]
+            for first_y, title, value in ((277, "Item: ", item), (333, "Location: ", place)):
+                lines.extend((18, first_y + index * 21, line) for index,line in enumerate(
+                    textwrap.wrap(title + (value or "Tap Edit to enter"), width=39)))
+        elif len(item)>17 or len(place)>17:
             # Wrap the remainder so confirmation never hides part of a value.
             if len(item)>17:
                 lines.append((75, 303, item[17:]))
@@ -150,7 +161,8 @@ def review(ui, db, marked, values, note):
 
 def remember(demo, item_hint="", place_hint=""):
     ui = demo.history
-    spoken = view_memory.hints(item_hint, place_hint)
+    language = getattr(demo, "language", "zh")
+    spoken = view_memory.hints(item_hint, place_hint, language=language)
     while not app.need_exit():
         try:
             shot = aim(demo)
@@ -181,7 +193,7 @@ def remember(demo, item_hint="", place_hint=""):
                     continue
                 if not decision or app.need_exit():
                     break
-                number = view_memory.save(db, stamp, original, *point, **decision)
+                number = view_memory.save(db, stamp, original, *point, **decision, language=language)
         except (sqlite3.Error, OSError, ValueError):
             return "没有保存成功 · 请检查空间或重拍"
         # Never turn a failure to display the receipt into a failed-write message.

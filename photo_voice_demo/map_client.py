@@ -13,6 +13,7 @@ KEY_FILE = Path("/root/.config/pineacam/map_api_key")
 API = "https://api.modelbest.cn/v1"
 SYSTEM_CA_FILE = "/etc/ssl/certs/ca-certificates.crt"
 VISION_MODEL = "MiniCPM-V-4.7-1B"
+ENGLISH_DESCRIPTION = "Describe the visible objects and their positions in one or two concise English sentences. Do not guess."
 VOICE_MODEL = "VoxCPM2"
 MAX_WAV = 8 * 1024 * 1024
 

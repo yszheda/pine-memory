@@ -10,8 +10,20 @@ DATABASE = Path("/root/.local/share/photo_voice_demo/captures.sqlite3")
 MAX_ITEM_CHARS = 48
 MAX_CHOICES = 5
 RECENT_VIEW = "最近拍照记的物品"
+RECENT_VIEW_EN = "recent photo item"
 POINT_WIDTH, POINT_HEIGHT = 640, 480
 ALIASES = {
+    "earphones": "耳机", "earbud": "耳机", "black earbuds": "黑色耳机",
+    "black headphones": "黑色耳机", "black earphones": "黑色耳机",
+    "badge": "工牌", "id badge": "工牌", "employee badge": "工牌",
+    "keys": "钥匙", "key": "钥匙", "house keys": "家门钥匙", "house key": "家门钥匙",
+    "home keys": "家门钥匙", "home key": "家门钥匙",
+    "car keys": "车钥匙", "car key": "车钥匙",
+    "power bank": "充电宝", "powerbank": "充电宝", "portable charger": "充电宝", "移动电源": "充电宝",
+    "mug": "杯子", "coffee mug": "杯子", "cup": "杯子", "马克杯": "杯子", "水杯": "杯子",
+    "wallet": "钱包", "phone": "手机", "mobile phone": "手机", "glasses": "眼镜",
+    "notebook": "笔记本", "charger": "充电器", "backpack": "背包",
+    RECENT_VIEW_EN: RECENT_VIEW,
     "耳麦": "耳机", "airpods": "耳机", "headphones": "耳机", "earbuds": "耳机",
     "员工卡": "工牌", "工作证": "工牌", "胸卡": "工牌", "work badge": "工牌",
     "伞": "雨伞", "umbrella": "雨伞", "折叠伞": "折叠雨伞", "长柄伞": "长柄雨伞",
@@ -37,7 +49,8 @@ ALIAS_PATTERN = re.compile("|".join(map(token_pattern, sorted(
 
 
 def display_name(value):
-    return " ".join((value or "").split()).removeprefix("我的").strip()
+    text = " ".join((value or "").split()).removeprefix("我的").strip()
+    return re.sub(r"^my +", "", text, flags=re.I)
 
 
 def replace_alias(match):
@@ -173,7 +186,7 @@ def lookup(db, tables, item, before, limit, diverse=False):
                 records=hits, more=len(rows)>limit)
 
 
-def recent_view(db, tables):
+def recent_view(db, tables, requested=RECENT_VIEW):
     """Resolve an unnamed reference to the last explicitly pinned scene only."""
     row = None
     if {"view_links", "captures", "placements"} <= tables:
@@ -181,13 +194,13 @@ def recent_view(db, tables):
             JOIN captures c ON c.id=v.capture_id JOIN placements p ON p.id=v.placement_id
             ORDER BY v.placement_id DESC LIMIT 1""").fetchone()
     if not row:
-        return dict(item=RECENT_VIEW, status="not_found", records=[], more=False)
+        return dict(item=requested, status="not_found", records=[], more=False)
     number, stamp, name, place, evidence = row
     cursor = f"photo:{number}"
     earlier = lookup(db, tables, name, cursor, 1)
     record = dict(cursor=cursor, kind="photo", time=stamp, source=evidence,
                   photo_id=number, name=name, detail=f"{name} · {place}", evidence=evidence)
-    return dict(item=name, requested=RECENT_VIEW, status="ok", records=[record],
+    return dict(item=name, requested=requested, status="ok", records=[record],
                 more=bool(earlier.get("records")))
 
 
@@ -225,7 +238,7 @@ def query(items, cursors, limit=3, path=DATABASE, diverse=False):
         tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         if not tables.intersection({"placements","captures"}):
             return dict(status="unavailable")
-        results = [recent_view(db, tables) if name == RECENT_VIEW and not anchor else
+        results = [recent_view(db, tables, name) if canonical(name) == RECENT_VIEW and not anchor else
                    lookup(db,tables,name,anchor,limit,diverse)
                    for name,anchor in zip(names,cursors or [""]*len(names))]
         add_photo_points(db, tables, results)

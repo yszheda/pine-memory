@@ -11,6 +11,9 @@ from dataclasses import dataclass
 from http.client import HTTPConnection, HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import app_locale
+import english_voice
+
 TOOL_FILE = "desk-observation-tool.json"
 TOOL_NAME = "pineacam_desk_observation"
 VIEW_TOOL_FILE = "remember-view-tool.json"
@@ -181,11 +184,12 @@ def forward_spoken(args):
 
 
 class ObservationRequest:
-    def __init__(self, hands_free=False, *, remember_view=False, observation=True, finger=None):
+    def __init__(self, hands_free=False, *, remember_view=False, observation=True, finger=None, language="zh"):
         self.hands_free = hands_free is True
         self.remember_view = remember_view
         self.observation = observation
         self.finger = finger
+        self.language = language
         self._lock = threading.Lock()
         self._ready_until = 0
         self._pending_start = False
@@ -263,12 +267,14 @@ class ObservationRequest:
         utterance = args.get("utterance", "").strip()
         if self.finger is not None:
             if self.remember_view and action == "prepare":
-                spoken = spoken_placement(utterance)
+                recover = english_voice.spoken_placement if self.language == "en" else spoken_placement
+                spoken = recover(utterance)
                 if spoken is not None:
                     code, result = self.submit_spoken(spoken)
                     if 200 <= code < 300 and result.get("saved") is True:
-                        result = {**result, "status": "spoken_saved",
-                                  "message": f"已记住：{result['item']}在{result['location']}。"}
+                        item, place = result["item"], result["location"]
+                        result = {**result, "status": "spoken_saved", "message":
+                                  f"Saved: {item}, {place}." if self.language == "en" else f"已记住：{item}在{place}。"}
                     return code, result
             return self._submit_finger(args, action, utterance)
         with self._lock:
@@ -277,10 +283,10 @@ class ObservationRequest:
             if action == "cancel":
                 self._pending_view = None
                 return 200, {"status": "cancelled", "message": "本次取景请求已取消。"}
-            if action != "prepare" or not explicit_view_request(utterance):
+            valid = english_voice.valid("prepare", utterance) if self.language == "en" else explicit_view_request(utterance)
+            if action != "prepare" or not valid:
                 return 400, {"status": "invalid", "message": VIEW_INVALID}
-            hints = (spoken_hint(args.get("item_hint", ""), utterance, 24),
-                     spoken_hint(args.get("place_hint", ""), utterance, 48))
+            hints = self.hints(args, utterance)
             self._pending_start = False
             if hints != self._pending_view:
                 self._revision += 1
@@ -303,10 +309,25 @@ class ObservationRequest:
             with self._lock:
                 self._spoken_busy = False
 
+    def hints(self, args, utterance):
+        if self.language == "en":
+            return (english_voice.literal_hint(args.get("item_hint", ""), utterance, 40),
+                    english_voice.literal_hint(args.get("place_hint", ""), utterance, 100))
+        return (spoken_hint(args.get("item_hint", ""), utterance, 24),
+                spoken_hint(args.get("place_hint", ""), utterance, 48))
+
     def _submit_finger(self, args, action, utterance):
-        stop = STOP_PREFIX.match(utterance)
+        is_english = self.language == "en"
+        stop = (english_voice.STOP_PREFIX if is_english else STOP_PREFIX).match(utterance)
         command = utterance[stop.end():] if stop else utterance
-        if action == "prepare":
+        if is_english:
+            instant = getattr(self.finger, "instant", False) is True
+            missing_place = instant and self.finger.object is not None and not self.finger.values.get("place")
+            valid = english_voice.valid(action, command, allow_yes=instant and self._finger_review_ready,
+                                       allow_place_answer=missing_place)
+            if valid and action == "correct" and missing_place and re.match(r"(?:in|on|at|by|under|beside|next to) ", command, re.I):
+                args = dict(args, place_hint=command.rstrip(".!"), item_hint="")
+        elif action == "prepare":
             valid = explicit_view_request(command)
         else:
             phrase = ACTION_PHRASES.get(action)
@@ -330,15 +351,14 @@ class ObservationRequest:
                         valid = False
                 if UNSAFE_CORRECTION.search(command):
                     valid = False
-        if (action == "confirm" and getattr(self.finger,"instant",False) is True
+        if (not is_english and action == "confirm" and getattr(self.finger,"instant",False) is True
                 and self._finger_review_ready and re.fullmatch(r"(?:是的|对|对的|没错|就是它)[。！!]*",command)):
             valid = True
         if not valid:
             return 400, {"status": "invalid", "message": "需要用户在当前一轮明确说出这条指令。"}
         correction = re.search(r"不是.+[，,]\s*是(.+)", utterance) if action == "correct" else None
         hint_source = correction[1] if correction else utterance
-        hints = (spoken_hint(args.get("item_hint", ""), hint_source, 24),
-                 spoken_hint(args.get("place_hint", ""), hint_source, 48))
+        hints = self.hints(args, hint_source)
         if action == "correct" and not any(hints):
             return 400, {"status": "invalid", "message": "请说出要改成的具体物品或位置。"}
         unavailable = 409, {"status": "unavailable", "message": FINGER_UNAVAILABLE}
@@ -494,6 +514,9 @@ class ObservationHandler(BaseHTTPRequestHandler):
             self.reply(*self.server.observation.submit(args["action"]))
 
     def reply(self, status, payload):
+        language = getattr(self.server.observation, "language", "zh")
+        if language == "en" and "message" in payload:
+            payload = {**payload, "message": app_locale.translate(language, payload["message"])}
         data = json.dumps(payload, ensure_ascii=False).encode()
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -506,11 +529,11 @@ class ObservationHandler(BaseHTTPRequestHandler):
 
 
 @contextmanager
-def session_tool(folder, *, hands_free=False, remember_view=False, observation=True, finger=None):
+def session_tool(folder, *, hands_free=False, remember_view=False, observation=True, finger=None, language="zh"):
     """Give the current foreground client a private loopback capability."""
     with ThreadingHTTPServer(("127.0.0.1", 0), ObservationHandler) as server:
         server.observation = ObservationRequest(hands_free, remember_view=remember_view,
-                                                observation=observation, finger=finger)
+                                                observation=observation, finger=finger, language=language)
         authorization = "Bearer " + secrets.token_urlsafe(24)
         server.authorization = authorization.encode()
         # The enclosing TemporaryDirectory is private to this session.

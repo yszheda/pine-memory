@@ -37,6 +37,41 @@ class Navigation(unittest.TestCase):
         folder = self.enterContext(tempfile.TemporaryDirectory())
         self.db = self.enterContext(closing(memory_store.connect(Path(folder) / "memory.sqlite3")))
 
+    def test_language_toggle_closes_paused_worker_before_changing_preference(self):
+        changes = []
+        self.demo.language = "zh"
+        self.demo._wake_listener = Mock()
+        self.demo._wake_listener.close.side_effect = lambda: changes.append("stopped")
+        with patch.object(self.main.app_locale, "save", side_effect=changes.append):
+            self.assertEqual(self.demo.switch_language(), "Switched to English")
+            self.assertEqual(changes, ["stopped", "en"])
+            self.assertIsNone(self.demo._wake_listener)
+            self.assertEqual(self.demo.label("语音对话"), "Voice")
+            self.assertEqual(self.demo.switch_language(), "已切换到中文")
+        self.assertEqual(self.demo.label("语音对话"), "语音对话")
+
+    def test_english_photo_detail_localizes_marker_and_preserves_the_original_text(self):
+        import view_memory
+        self.demo.language = "en"
+        self.demo.accent = Mock()
+        shot = b"\xff\xd8fixture\xff\xd9"
+        photo_id = view_memory.save(self.db, "2026-12-05T09:00:00+08:00", shot, 20, 30,
+                                    "black earbuds", "by the yellow mug", language="en", pointed=True, automatic=True)
+        row = self.db.execute("SELECT * FROM captures WHERE id=?", (photo_id,)).fetchone()
+        maix = SimpleNamespace(app=self.main.app, camera=self.main.camera, image=self.main.image, nn=Mock())
+        with patch.dict(sys.modules, {"maix": maix}):
+            import history_ui
+            ui = history_ui.HistoryUI(self.demo)
+            ui.screen = Mock(return_value=0)
+            frame = Mock()
+            frame.width.return_value, frame.height.return_value = 640, 480
+            frame.copy.return_value = Mock()
+            with patch.object(history_ui, "decode_photo", return_value=frame):
+                ui.detail(self.db, row)
+        _, _, lines = ui.screen.call_args.args
+        self.assertIn("Automatic · Estimated pointing marker", lines[0][2])
+        self.assertIn("black earbuds · by the yellow mug", " ".join(line[2] for line in lines))
+
     def test_cancelling_point_recognition_discards_even_a_late_clear_result(self):
         started, finish = threading.Event(), threading.Event()
         from finger_memory import Session, Shot, Target

@@ -20,6 +20,7 @@ import uuid
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1] / "skills/pine-memory"))
+import english
 import find_items
 import reader
 
@@ -196,6 +197,11 @@ class Turn:
     results: list = field(default_factory=list)
     rounds: int = 0
     note_allowed: bool = False
+    lang: str = "zh"
+
+    def __post_init__(self):
+        if self.screen:
+            self.lang = getattr(self.screen, "lang", "zh")
 
 
 class Relay(BaseHTTPRequestHandler):
@@ -220,6 +226,8 @@ class Relay(BaseHTTPRequestHandler):
             if self.path == "/lookup":
                 index = turn.screen.start_lookup(turn.number, data) if turn.screen else None
                 result = lookup(data, self.server.db, self.server.host, getattr(self.server, "note_target", None))
+                if turn.lang == "en":
+                    result = english.localize(result, sample=self.server.db is not None)
                 if turn.screen:
                     turn.screen.complete_lookup(turn.number, index, result)
                 else:
@@ -241,6 +249,8 @@ class Relay(BaseHTTPRequestHandler):
                         if turn.note_allowed else TASK)
                 if turn.screen and not turn.note_allowed:
                     task += SCREEN_MIXED_REPLY
+                if turn.lang == "en":
+                    task = english.NOTE_TASK if turn.note_allowed else english.TASK
                 data["messages"] = [dict(role="system", content=task)] + [
                     m for m in data["messages"] if m["role"] in ("user", "assistant", "tool")]
                 for message in data["messages"]:
@@ -336,18 +346,26 @@ def main():
         url = "http://127.0.0.1:" + str(server.server_port)
         cfg = root / "openclaw.json"
         (root / "workspace").mkdir()
-        (root / "workspace/AGENTS.md").write_text("用中文回答。物品问题必须调用 pine_recall。先查最新，追问用对应 cursor。注明时间、来源和照片编号。区分无记录、无更早记录、设备离线。不要推断当前位置。")
+        instructions = root / "workspace/AGENTS.md"
+        chinese = "用中文回答。物品问题必须调用 pine_recall。先查最新，追问用对应 cursor。注明时间、来源和照片编号。区分无记录、无更早记录、设备离线。不要推断当前位置。"
         env = dict(os.environ, OPENCLAW_HOME=folder, OPENCLAW_STATE_DIR=folder,
                    OPENCLAW_CONFIG_PATH=str(cfg), PINE_RELAY=url)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         session = str(uuid.uuid4())
+        session_epoch = 0
         def ask(q, turn):
+            nonlocal session, session_epoch
+            epoch = turn.screen.language_epoch if turn.screen else 0
+            if epoch != session_epoch:
+                # Never replay a previous language's transcript or pending note intent.
+                session, session_epoch = str(uuid.uuid4()), epoch
+            instructions.write_text(english.TASK if turn.lang == "en" else chinese)
             cfg.write_text(json.dumps(config(root, url, turn.ticket, turn.note_allowed)))
             server.turn = turn
             try:
                 return subprocess.run(["openclaw", "agent", "--local", "--json", "--session-id", session,
                                        "--timeout", "100", "--message", q],
-                                      env=dict(env, PINE_TICKET=turn.ticket,
+                                      env=dict(env, PINE_TICKET=turn.ticket, PINE_LANG=turn.lang,
                                                PINE_NOTE_ALLOWED="1" if turn.note_allowed else "0"), cwd=root,
                                       stdout=subprocess.PIPE if turn.screen else subprocess.DEVNULL,
                                       stderr=subprocess.DEVNULL, timeout=135)

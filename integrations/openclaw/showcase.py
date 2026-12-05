@@ -15,6 +15,7 @@ import unicodedata
 import webbrowser
 
 import checklist
+import english
 import notes
 
 HERE = Path(__file__).resolve().parent
@@ -229,7 +230,7 @@ def supports_mixed_reply(reply, unresolved, found):
     return not remaining_statuses and not remaining_records
 
 
-def public_reply(stdout, calls):
+def public_reply(stdout, calls, lang="zh"):
     """Read the observed OpenClaw --json public-reply field for this turn."""
     completed = [call["result"] for call in calls if call["result"] is not None]
     if len(completed) != len(calls) or not completed or any(result.get("status") != "ok" for result in completed):
@@ -240,7 +241,7 @@ def public_reply(stdout, calls):
                   if item.get("item") and item.get("status") in ("ambiguous", "not_found", "no_earlier")}
     if not records and not unresolved:
         return "", "no_evidence"
-    fallback = (query_clarification(unresolved), "tool_clarification") if unresolved and not records else None
+    fallback = (query_clarification(unresolved), "tool_clarification") if lang == "zh" and unresolved and not records else None
     unavailable = fallback or ("", "unsupported" if unresolved else "unavailable")
     try:
         if not stdout or len(stdout) > 262144:
@@ -261,6 +262,8 @@ def public_reply(stdout, calls):
     ids = {str(row["photo_id"]) for row in records if row.get("photo_id")}
     if not set(PHOTO_REFERENCE.findall(unicodedata.normalize("NFKC", reply))) <= ids:
         return fallback or ("", "unsupported")
+    if lang == "en":
+        return (reply, "shown") if english.verified(reply, items) else ("", "unsupported")
     # A disclaimer such as “可能现在不在” is safe. Concrete current-location
     # claims should stay off the projection, where evidence is historical.
     for clause in CLAUSES.split(reply):
@@ -282,6 +285,8 @@ class Showcase:
     def __init__(self, mode, db=None, ask=None, photo=None, note_db=None, note_store=None):
         self.mode, self.db, self.ask, self.photo = mode, db, ask, photo
         self.lock = threading.RLock()
+        self.lang = "zh"
+        self.language_epoch = 0
         self.worker = None
         self.busy = False
         self.question = self.error = ""
@@ -308,11 +313,32 @@ class Showcase:
                 self.baseline = conn.execute("SELECT coalesce(max(id),0) FROM placements").fetchone()[0]
             self.local({"items": ["耳机"], "compare": True})
 
+    def switch_language(self, lang):
+        # Called under the same lock as submit. Invalidate every old photo and
+        # draft token. Never reset the actual library or a pending write receipt.
+        if lang not in ("zh", "en"):
+            raise ValueError("Invalid language")
+        if lang == self.lang:
+            return
+        if self.note_attempted:
+            raise ValueError("切换前请核实本次补记或停止重试")
+        self.lang = lang
+        self.language_epoch += 1
+        self.note_enabled = False
+        if self.mode == "offline":
+            self.local(dict(items=["earbuds" if lang == "en" else "耳机"], compare=True), auto_compare=True)
+        else:
+            self.begin("")
+            self.finish(stage="idle")
+
+    def message(self, value):
+        return english.message(value) if self.lang == "en" else value
+
     def state(self):
         with self.lock:
             note_state = self.note_state()
-            return dict(mode=self.mode, busy=self.busy, question=self.question, turn=self.turn,
-                        error=self.error, calls=[dict(call) for call in self.calls], revision=self.revision,
+            return dict(mode=self.mode, lang=self.lang, language_epoch=self.language_epoch, busy=self.busy, question=self.question, turn=self.turn,
+                        error=self.message(self.error), calls=[dict(call) for call in self.calls], revision=self.revision,
                         comparison=self.comparison(),
                         checklist=checklist.summarize(self.checklist_items, self.calls),
                         note=note_state,
@@ -322,6 +348,8 @@ class Showcase:
 
     def record(self, request, result):
         with self.lock:
+            if self.lang == "en":
+                result = english.localize(result, sample=self.mode == "offline")
             self.calls.append(dict(request=request, result=result))
             self.revision += 1
 
@@ -387,21 +415,34 @@ class Showcase:
         return None
 
     def same_turn_comparison(self):
+        from run import reader
+
         if not self.auto_compare or self.busy or self.stage != "done" or self.checklist_items or len(self.calls) != 2:
             return None
         latest, previous = self.calls
-        names = latest["request"].get("items", [])
-        if (len(names) != 1 or previous["request"].get("items") != names
-                or latest["request"].get("before") not in (None, [], [""])):
+        if latest["request"].get("before") not in (None, [], [""]):
             return None
+        def key(value):
+            return reader.canonical(reader.display_name(value))
+
         rows = []
+        resolved = []
         for call in (latest, previous):
             result = call["result"] or {}
             items = result.get("results", [])
-            if (result.get("status") != "ok" or len(items) != 1 or items[0].get("item") != names[0]
+            names = call["request"].get("items", [])
+            if (result.get("status") != "ok" or len(items) != 1 or len(names) != 1
                     or items[0].get("status") != "ok" or len(items[0].get("records", [])) != 1):
                 return None
+            # The recent-photo shortcut resolves to a concrete name. The next
+            # call must still query that item using the exact returned cursor.
+            item = items[0]
+            if not item.get("item") or key(item.get("requested") or item["item"]) != key(names[0]):
+                return None
+            resolved.append(item["item"])
             rows.append(items[0]["records"][0])
+        if key(resolved[0]) != key(resolved[1]):
+            return None
         anchor, earlier = rows
         cursor = anchor.get("cursor")
         earlier_cursor = earlier.get("cursor")
@@ -412,7 +453,7 @@ class Showcase:
         names_found = {compact(row["name"]).casefold() for row in rows if row.get("name")}
         if len(names_found) > 1:
             return None
-        return dict(item=names[0], anchor=anchor, earlier=earlier, status="found", automatic=True)
+        return dict(item=resolved[0], anchor=anchor, earlier=earlier, status="found", automatic=True)
 
     def comparison(self):
         if self.compare_anchor is None:
@@ -483,7 +524,11 @@ class Showcase:
                         return self.finish("本轮未生成补记草稿，没有写入。", "no_tool")
                     if not self.calls:
                         return self.finish("本轮没有调用找物工具，请说清物品名再试。", "no_tool")
-                    self.answer, self.answer_status = public_reply(result.stdout, self.calls)
+                    self.answer, self.answer_status = public_reply(result.stdout, self.calls, self.lang)
+                    if self.lang == "en" and self.answer_status in ("unsupported", "unavailable"):
+                        self.answer = english.summary(self.calls)
+                        if self.answer:
+                            self.answer_status = "tool_summary"
                     return self.finish()
                 if self.stage == "timeout":
                     return self.finish("本轮查询超时，可以重试。已返回的记录可继续查看。", "timeout")
@@ -499,7 +544,11 @@ class Showcase:
         with self.lock:
             if self.busy:
                 raise ValueError("还在查找，请稍候")
-            if "compare_with" in data:
+            if "lang" in data:
+                if len(data) != 1:
+                    raise ValueError("Switch languages separately")
+                self.switch_language(data["lang"])
+            elif "compare_with" in data:
                 self.start_comparison(data["compare_with"])
             elif "checklist" in data:
                 self.start_checklist(data["checklist"])
@@ -527,11 +576,15 @@ class Showcase:
             if self.stage == "note_pending":
                 self.stage = "note_expired"
             self.revision += 1
+        target = self.note_store.label if self.note_store else ""
+        kind = ("live" if self.mode == "live" else "sample" if self.note_store.correction else "scratch") if target else ""
+        if self.lang == "en":
+            target = english.TARGETS[kind]
         return {"available": self.note_store is not None, "enabled": self.note_enabled,
-                "target": self.note_store.label if self.note_store else "",
+                "target": target, "target_kind": kind,
                 "correction": bool(self.note_store and self.note_store.correction),
-                "pending": self.note_pending, "receipt": self.note_receipt, "notice": self.note_notice,
-                "warning": self.note_warning,
+                "pending": self.note_pending, "receipt": self.note_receipt, "notice": self.message(self.note_notice),
+                "warning": self.message(self.note_warning),
                 "attempted": self.note_attempted}
 
     def keep_unknown_note_warning(self):
@@ -571,6 +624,10 @@ class Showcase:
                 raise ValueError("只能更正本轮查到的同一物品")
         intent = dict(item=item, place=place, prior=prior, expires=time.monotonic() + 120)
         proposal = json.dumps({"item": item, "place": place}, ensure_ascii=False)
+        if self.lang == "en":
+            self.start_model("Draft this note using pine_note_memory. Keep the exact fields and wait for confirmation. "
+                             + proposal, note_intent=intent)
+            return
         self.start_model("用户明确发起位置补记。调用 pine_note_memory，参数按原文填写：" + proposal
                          + "。本轮只生成草稿，等用户在页面确认。", note_intent=intent)
 
@@ -589,7 +646,7 @@ class Showcase:
             if self.note_pending is None:
                 self.note_pending = dict(intent, token=secrets.token_urlsafe(24))
                 self.revision += 1
-            return {"status": "pending_confirmation", "message": "已准备草稿，请在页面确认补记"}
+            return {"status": "pending_confirmation", "message": "Draft ready. Confirm on screen." if self.lang == "en" else "已准备草稿，请在页面确认补记"}
 
     def complete_note(self, token, confirm):
         with self.lock:
@@ -613,7 +670,8 @@ class Showcase:
                     self.note_attempted = previous_attempt
                     raise
                 self.note_receipt = dict(result, token=token)
-                self.note_notice = "已追加一条口述记忆到" + self.note_store.label + "。"
+                self.note_notice = ("Saved one spoken note." if self.lang == "en" else
+                                    "已追加一条口述记忆到" + self.note_store.label + "。")
                 self.stage = "note_saved"
             else:
                 self.keep_unknown_note_warning()
@@ -636,7 +694,8 @@ class Showcase:
             self.note_pending = None
             self.note_attempted = False
             self.stage = "note_saved"
-            self.note_notice = "已从" + self.note_store.label + "独立查回这条口述记忆。"
+            self.note_notice = ("Verified by reading the saved note back." if self.lang == "en" else
+                                "已从" + self.note_store.label + "独立查回这条口述记忆。")
             self.revision += 1
 
     def start_checklist(self, values):
@@ -647,6 +706,9 @@ class Showcase:
         question = ("我要出门，请用 pine_recall 一次批量查询以下清单里每件物品的最近记录，"
                     "逐件报告照片、口述、歧义或无记录。items 按清单原样传入："
                     + json.dumps(items, ensure_ascii=False))
+        if self.lang == "en":
+            question = ("Check my departure list. Call pine_recall once for the latest record of every item. "
+                        "Use these exact items: " + json.dumps(items, ensure_ascii=False))
         self.start_model(question, checklist_items=items)
 
     def start_comparison(self, request):
@@ -663,20 +725,22 @@ class Showcase:
         elif self.mode == "offline":
             import run
             args = {"items": [name], "before": [cursor]}
-            self.begin(f"{name}的上一次位置", comparison=anchor)
+            self.begin(f"Earlier record for {name}" if self.lang == "en" else f"{name}的上一次位置", comparison=anchor)
             try:
                 self.record(args, run.lookup(args, self.db, None))
             finally:
                 self.finish()
         else:
-            self.start_model(f"查「{name}」在记录 {cursor} 之前的上一次位置。用该记录作为 before。", anchor)
+            question = (f"Find the previous record for {name} before {cursor}. Pass that cursor in before."
+                        if self.lang == "en" else f"查「{name}」在记录 {cursor} 之前的上一次位置。用该记录作为 before。")
+            self.start_model(question, anchor)
 
     def local(self, data, checklist_items=(), auto_compare=False):
         import run
         if data.get("reset") is True:
             with closing(sqlite3.connect(self.db)) as db, db:
                 db.execute("DELETE FROM placements WHERE id > ?", (self.baseline,))
-            data = dict(items=["耳机"], compare=True)
+            data = dict(items=["earbuds" if self.lang == "en" else "耳机"], compare=True)
         items = data.get("items")
         if not isinstance(items, list) or not 1 <= len(items) <= 6:
             raise ValueError("请输入一到六件物品，用顿号或逗号分开")
@@ -697,7 +761,7 @@ class Showcase:
                 stamp = max(datetime.now().astimezone(), earliest + timedelta(seconds=1))
                 db.execute("INSERT INTO placements(recorded_at,item,location,evidence) VALUES(?,?,?,?)",
                            (stamp.isoformat(timespec="seconds"), items[0], place, "spoken"))
-        self.begin("、".join(items), append=bool(before), checklist_items=checklist_items, auto_compare=auto_compare)
+        self.begin((", " if self.lang == "en" else "、").join(items), append=bool(before), checklist_items=checklist_items, auto_compare=auto_compare)
         try:
             request = dict(items=items)
             if before:
@@ -781,9 +845,12 @@ class Page(BaseHTTPRequestHandler):
             self.server.screen.submit(data)
             return self.reply(self.server.screen.state())
         except ValueError as exc:
-            return self.reply(dict(error=str(exc)), status=400)
+            message = english.message(str(exc)) if getattr(self.server.screen, "lang", None) == "en" else str(exc)
+            return self.reply(dict(error=message), status=400)
         except Exception:
-            return self.reply(dict(error="暂时无法完成，请检查连接或在相机历史中核对。"), status=503)
+            message = ("Check the connection or the camera history." if getattr(self.server.screen, "lang", None) == "en"
+                       else "暂时无法完成，请检查连接或在相机历史中核对。")
+            return self.reply(dict(error=message), status=503)
 
 
 def serve(screen):

@@ -1,5 +1,9 @@
 'use strict';
 const $ = id => document.getElementById(id);
+const english = () => state?.lang === 'en';
+const t = (zh,en) => english() ? en : zh;
+const separator = () => t('、',', ');
+const staticLabels = Array.from(document.querySelectorAll('[data-en]'), el=>[el,el.textContent]);
 const ticket = location.hash.slice(1) || sessionStorage.getItem('pine');
 if (ticket) sessionStorage.setItem('pine', ticket);
 history.replaceState(null, '', '/');
@@ -7,12 +11,28 @@ let state, entries = [], selected = 0, pending = false, imageURL, photoRequest, 
 let attemptedPhoto = -1, evidenceSignature = '', pollTimer, connected = true;
 let imagePointCleanup, pairSignature = '', pairGeneration = 0;
 const pairRequests = new Set(), pairURLs = new Set(), pairPointCleanups = new Set();
-const checklistPresets={demo:'耳机\n工牌\n充电宝',work:'钥匙\n工牌\n雨伞\n耳机'};
-const checklistStatuses={photo:'有照片线索',spoken:'仅口述',ambiguous:'需区分',missing:'无记录',
-  failed:'查询失败',unchecked:'尚未查询'};
-let checklistDraft=checklistPresets.demo;
-const labels = {ambiguous:"你指哪一件？",not_found:'没有匹配记录', no_earlier:'没有更早记录', anchor_missing:'原记录已不可用',
-  unavailable:'记录暂不可读', offline:'相机未连接', invalid_request:'请核对物品名'};
+const checklistPresets=()=>({
+  demo:t('耳机\n工牌\n充电宝','earbuds\nbadge\npower bank'),
+  work:t('钥匙\n工牌\n雨伞\n耳机','keys\nbadge\numbrella\nearbuds')
+});
+const checklistStatuses=()=>({
+  photo:t('有照片线索','Photo'),
+  spoken:t('仅口述','Spoken note'),
+  ambiguous:t('需区分','Which one?'),
+  missing:t('无记录','No record'),
+  failed:t('查询失败','Search failed'),
+  unchecked:t('尚未查询','Not checked')
+});
+let checklistDraft;
+const labels=()=>({
+  ambiguous:t("你指哪一件？",'Which one do you mean?'),
+  not_found:t('没有匹配记录','No matching record'),
+  no_earlier:t('没有更早记录','No earlier record'),
+  anchor_missing:t('原记录已不可用','The starting record is no longer available'),
+  unavailable:t('记录暂不可读','Records unavailable'),
+  offline:t('相机未连接','Camera disconnected'),
+  invalid_request:t('请核对物品名','Check the item name')
+});
 const node = (tag, text, cls) => {
   const el = document.createElement(tag);
   if (text !== undefined) el.textContent = text;
@@ -28,22 +48,40 @@ function button(text, action, cls) {
 async function api(path, data, signal) {
   const response = await fetch(path, {method:data ? 'POST':'GET', headers:{'X-Pine':ticket},
     body:data ? JSON.stringify(data):undefined, cache:'no-store', signal});
-  if (!response.ok) throw Error((await response.json()).error || '本机会话已关闭，请从演示入口重新打开。');
+  if (!response.ok) throw Error((await response.json()).error || t('本机会话已关闭，请从演示入口重新打开。','This session has closed. Reopen it from the demo menu.'));
   return path==='/photo' ? response.blob() : response.json();
 }
 const offline = () => state?.mode==='offline';
 const live = () => state?.mode==='live';
 const showingPair = () => state?.comparison?.status==='found' && !$('comparison').hidden;
-const source = r => (r.kind==='photo' ? (r.evidence==='auto_view'?'自动识别 · 照片 #':r.evidence==='confirmed_view'?'本人确认 · 照片 #':'照片 #')+r.photo_id : r.source==='auto_view' ? '自动识别' : r.source==='confirmed_view' ? '本人确认' : '口述')+(r.corrected?' · 已更正':'');
+function source(row) {
+  const kind=row.kind==='photo'?row.evidence:row.source;
+  const label=kind==='auto_view'?t('自动识别','Auto-detected'):
+    kind==='confirmed_view'?t('本人确认','User-confirmed'):'';
+  const citation=row.kind==='photo'
+    ? (label?label+' · ':'')+t('照片 #','Photo #')+row.photo_id
+    : label || t('口述','Spoken note');
+  return citation+(row.corrected?t(' · 已更正',' · Corrected'):'');
+}
 const stamp = r => r.time.slice(0,19).replace('T',' ');
 function status(text) { $('notice').textContent = text; }
 function lock(value) {
+  for (const lang of ['zh','en']) $(lang).disabled=value || noteWorking || !!state?.note?.attempted;
   document.querySelectorAll('#search button,#examples button,#add,#reset,#checklistEntry,#noteEntry,#next button').forEach(b=>b.disabled=value);
 }
+function switchLanguage(lang) {
+  if (!state || state.busy || pending || noteWorking || state.note?.attempted || lang===state.lang) return;
+  if (state.note?.pending && !confirm(t('切换语言会取消未保存的草稿，继续吗？',
+    'Switching languages discards this unsaved draft. Continue?'))) return;
+  $('autoPhoto').checked=false;
+  return ask({lang});
+}
+$('zh').onclick=()=>switchLanguage('zh');
+$('en').onclick=()=>switchLanguage('en');
 async function ask(data) {
   if (pending || state.busy) return;
   pending=true; lock(true); clearImage(); clearComparison(); pairSignature=evidenceSignature='';
-  syncPhoto(); status('正在提交问题…');
+  syncPhoto(); status(data.lang?t('正在切换语言…','Switching language…'):t('正在提交问题…','Sending your question…'));
   try {
     const next=await api('/ask',data);
     $('q').value='';
@@ -53,7 +91,7 @@ async function ask(data) {
     render(next);
     if (offline() && data.before && entries.length) choose(entries.length-1);
   } catch(e) {
-    status(e.message+' 如有旧记录，仍显示上次结果。');
+    status(e.message+t(' 如有旧记录，仍显示上次结果。',' Any results still visible belong to the previous search.'));
     if ($('note').open) $('formError').textContent=e.message;
     if ($('checklistDialog').open) $('checklistError').textContent=e.message;
     if ($('modelNoteDialog').open) $('modelNoteError').textContent=e.message;
@@ -66,22 +104,63 @@ async function ask(data) {
   }
 }
 function setup() {
+  // Language belongs to the server session. Another tab may have switched it.
+  // Drop all old image handles, drafts and inputs before rendering the new turn.
+  clearImage();
+  clearComparison();
+  pairSignature=evidenceSignature='';
+  for(const dialog of document.querySelectorAll('dialog[open]')) dialog.close();
+  for(const form of document.forms) form.reset();
+  for(const id of ['detail','source','hint','notePrior','modelNoteIntro','formError','modelNoteError','checklistError']) {
+    $(id).replaceChildren();
+  }
+  document.documentElement.lang=t('zh-CN','en');
+  document.title=t('松果记忆 · 找东西','Pine Memory · Find an item');
+  for(const [el,zh] of staticLabels) el.textContent=t(zh,el.dataset.en);
+  for(const lang of ['zh','en']) $(lang).setAttribute('aria-pressed',String(lang===(state.lang||'zh')));
+  $('q').setAttribute('aria-label',t('查询物品','Find an item'));
+  $('progress').setAttribute('aria-label',t('OpenClaw 调用进度','OpenClaw progress'));
+  $('photoOption').title=t('仅本次投屏。对比中的原图需逐张打开。',
+    'For this session only. Open each comparison photo separately.');
+  $('place').placeholder=t('例如，玄关的红色背包里','For example, in the red backpack by the door');
+  checklistDraft=checklistPresets().demo;
+  $('checklistPreset').value='demo';
+  $('posterImage').hidden=english();
+  $('englishJournal').hidden=!english();
+  status('');
   $('trace').open=!offline();
-  $('mode').textContent=offline()?'离线演练 · 合成记录':live()?'OpenClaw · 相机记录':
-    state.note?.target==='板端合成隔离库'?'OpenClaw · 板端合成隔离库':'OpenClaw · 合成记录';
-  $('boundary').textContent=offline()?'本机 SQLite 查询。样例图片由 AI 生成，未调用 OpenClaw 或云端。关闭演示服务后清除本次改动。':
-    '官方 OpenClaw 选择工具，ModelBest 处理问题和匹配文字。'+
-    (live()?'原图默认隐藏。单张可自动显示，对比中的原图需逐张点开。':'示意图由 AI 生成。');
+  $('mode').textContent=offline()?t('离线演练 · 合成记录','Offline · Sample records'):live()?t('OpenClaw · 相机记录','OpenClaw · Camera records'):
+    state.note?.target_kind==='scratch'?t('OpenClaw · 板端合成隔离库','OpenClaw · Camera sandbox'):t('OpenClaw · 合成记录','OpenClaw · Sample records');
+  const privacy=live()
+    ? t('原图默认隐藏。单张可自动显示，对比中的原图需逐张点开。',
+        'Camera photos stay hidden by default. In comparisons, open each photo individually.')
+    : t('示意图由 AI 生成。','Images are AI illustrations.');
+  $('boundary').textContent=offline()
+    ? t('本机 SQLite 查询。样例图片由 AI 生成，未调用 OpenClaw 或云端。关闭演示服务后清除本次改动。',
+        'Offline demo using SQLite and AI illustrations. No OpenClaw or cloud calls. Changes disappear when the demo server stops.')
+    : t('官方 OpenClaw 选择工具，ModelBest 处理问题和匹配文字。',
+        'OpenClaw chooses tools. ModelBest processes your question and matching text. ')+privacy;
   $('add').hidden=$('reset').hidden=!offline();
   $('photoOption').hidden=!live();
   $('autoPhoto').checked=false;
-  $('q').placeholder=offline()?'输入物品名，多件用顿号分开，如耳机、工牌':'问松果，例如耳机最近两次分别在哪里？';
+  $('q').placeholder=offline()
+    ? t('输入物品名，多件用顿号分开，如耳机、工牌','Try earbuds, badge')
+    : t('问松果，例如耳机最近两次分别在哪里？','Where did I leave my earbuds?');
+  const earbuds=t('耳机','earbuds');
+  const example=(label,local,question)=>button(label,()=>ask(offline()?local:{question}));
   $('examples').replaceChildren(
-    button('比较耳机的两次位置',()=>ask(offline()?{items:['耳机'],compare:true}:{question:'比较耳机最近两次记录，分别在哪里？'})),
-    button('出门找耳机、工牌和雨伞',()=>ask(offline()?{items:['耳机','工牌','雨伞']}:{question:'我要出门，帮我查耳机、工牌和雨伞分别在哪里。'})));
-  $('examples').append(button('刚才拍照记的那件在哪？',()=>ask(offline()?{items:['最近拍照记的物品']}:{question:'我刚才拍照记的那件东西放在哪了？请告诉我是哪件、时间和照片编号。'})));
-  if (!live()) $('examples').append(button('钥匙在哪？',()=>ask(offline()?{items:['钥匙']}:{question:'钥匙在哪？如果有不同的钥匙，请让我选。'})));
-  if (!offline()) status('输入问题或点上面的示例。查询结果会逐条出现。');
+    example(t('比较耳机的两次位置','Compare two earbud locations'),{items:[earbuds],compare:true},
+      t('比较耳机最近两次记录，分别在哪里？','Where did I leave my earbuds the last two times? Compare both records.')),
+    example(t('出门找耳机、工牌和雨伞','Find my earbuds, badge and umbrella'),
+      {items:[earbuds,t('工牌','badge'),t('雨伞','umbrella')]},
+      t('我要出门，帮我查耳机、工牌和雨伞分别在哪里。','I’m heading out. Where did I leave my earbuds, badge and umbrella?')),
+    example(t('刚才拍照记的那件在哪？','What did I just save?'),{items:[t('最近拍照记的物品','recent photo item')]},
+      t('我刚才拍照记的那件东西放在哪了？请告诉我是哪件、时间和照片编号。',
+        'Where did I leave the item in my most recent saved photo? Include its name, time and photo number.')));
+  if (!live()) $('examples').append(
+    example(t('钥匙在哪？','Where are my keys?'),{items:[t('钥匙','keys')]},
+      t('钥匙在哪？如果有不同的钥匙，请让我选。','Where are my keys? If there are several kinds, ask me which ones.')));
+  if (!offline()) status(t('输入问题或点上面的示例。查询结果会逐条出现。','Ask a question or try an example above. Records appear as they arrive.'));
 }
 function clearImage() {
   generation++;
@@ -109,9 +188,9 @@ function pointOverlay(frame, img, row, controls) {
     mark.style.top=(h-fittedH)/2+(p.y/p.height)*fittedH+'px';
     mark.hidden=!visible;
   }
-  const toggle=button('隐藏估计指向',()=>{
+  const toggle=button(t('隐藏估计指向','Hide pointer'),()=>{
     visible=!visible;
-    toggle.textContent=visible?'隐藏估计指向':'显示估计指向';
+    toggle.textContent=visible?t('隐藏估计指向','Hide pointer'):t('显示估计指向','Show pointer');
     align();
   },'point-toggle');
   frame.append(mark);
@@ -136,7 +215,7 @@ async function loadPhoto(row, b) {
   const current=generation, turn=state.turn, controller=new AbortController();
   attemptedPhoto=current;
   photoRequest=controller;
-  b.textContent='正在取图…'; syncPhoto();
+  b.textContent=t('正在取图…','Loading photo…'); syncPhoto();
   try {
     const blob=await api('/photo',{id:row.photo_id,turn},controller.signal);
     if(generation!==current || state.turn!==turn || controller.signal.aborted) return;
@@ -144,7 +223,7 @@ async function loadPhoto(row, b) {
     picture(row,imageURL);
   } catch(err) {
     if(generation===current && !controller.signal.aborted) {
-      b.textContent='重试取图';
+      b.textContent=t('重试取图','Retry photo');
       status(err.message);
     }
   } finally {
@@ -158,14 +237,30 @@ function picture(row, url) {
     if (url) {big.src=url;big.alt=row.detail;}
     $('large').replaceChildren(big); $('zoom').showModal();
   },cls);
-  b.setAttribute('aria-label','放大'+source(row));
+  b.setAttribute('aria-label',t('放大','Enlarge ')+source(row));
   let img;
   if(url) {img=node('img');img.src=url;img.alt=row.detail;b.append(img);}
-  $('visual').replaceChildren(b,node('span',url?'相机原图':'AI 场景示意','badge'),node('span','放大 ↗','expand'));
+  $('visual').replaceChildren(b,node('span',url?t('相机原图','Camera photo'):t('AI 场景示意','AI illustration'),'badge'),node('span',t('放大 ↗','Enlarge ↗'),'expand'));
   if(url) {
-    $('visual').append(button('隐藏原图',()=>choose(selected,false),'hide-photo'));
+    $('visual').append(button(t('隐藏原图','Hide photo'),()=>choose(selected,false),'hide-photo'));
     imagePointCleanup=pointOverlay(b,img,row,$('visual'));
   }
+}
+function recordHint(entry) {
+  if(entry.row) {
+    if(entry.row.evidence==='confirmed_view')
+      return t('这是拍照时确认的位置，物品可能已移动。','You confirmed this location when the photo was taken. The item may have moved.');
+    if(entry.row.kind==='photo')
+      return t('照片描述可能有误，请核对画面。','Check the photo. Its description may be inaccurate.');
+    return t('这是当时记录的位置。','This was the location at the time of the note.');
+  }
+  if(entry.status==='ambiguous') return entry.moreChoices
+    ? t('这里只列出部分候选，也可以输入更具体的名字。','Only some matches are listed. Try a more specific name.')
+    : t('选一个名字再查，避免把不同物品的位置混在一起。','Choose a name to look up the right item.');
+  if(entry.status==='not_found')
+    return t('试试更短的物品名。没有匹配记录也可能是描述里没有提到。',
+      'Try a shorter name. The description may not mention the item.');
+  return '';
 }
 function choose(i, automatic=true) {
   clearImage(); selected=i;
@@ -175,18 +270,16 @@ function choose(i, automatic=true) {
   Array.from($('timeline').children).forEach((b,j)=>b.setAttribute('aria-pressed',String(j===i)));
   if (!e || showingPair()) return;
   $('source').textContent=r?stamp(r)+'　'+source(r):e.item;
-  $('detail').textContent=r?(r.detail || r.name || '只有名称，缺少位置描述'):e.message;
-  $('hint').textContent=r?(r.evidence==='confirmed_view'?'这是拍照时确认的位置，物品可能已移动。':r.kind==='photo'?'照片描述可能有误，请核对画面。':'这是当时记录的位置。'):
-    e.status==='ambiguous'?(e.moreChoices?'这里只列出部分候选，也可以输入更具体的名字。':'选一个名字再查，避免把不同物品的位置混在一起。'):
-    e.status==='not_found'?'试试更短的物品名。没有匹配记录也可能是描述里没有提到。':'';
-  if (e.generic) $('hint').textContent+=' 另有只写了「'+e.item+'」的记录，无法确认属于哪一件。';
+  $('detail').textContent=r?(r.detail || r.name || t('只有名称，缺少位置描述','Name only. No location recorded.')):e.message;
+  $('hint').textContent=recordHint(e);
+  if (e.generic) $('hint').textContent+=t(' 另有只写了「'+e.item+'」的记录，无法确认属于哪一件。',' Another record says “'+e.item+'” without identifying which one.');
   if (live()) {
     const photo=r?.kind==='photo';
     const placeholder=node('div',undefined,'photo-placeholder');
-    placeholder.append(node('strong',photo?'原图已隐藏':r?'只有文字线索':'暂无原图'));
+    placeholder.append(node('strong',photo?t('原图已隐藏','Photo hidden'):r?t('只有文字线索','Text only'):t('暂无原图','No photo available')));
     placeholder.append(node('span',r?source(r)+'　'+stamp(r):e.message,'fine'));
     if(photo) {
-      const b=button('查看这张',()=>loadPhoto(r,b),'primary');
+      const b=button(t('查看这张','Show photo'),()=>loadPhoto(r,b),'primary');
       b.id='loadPhoto';
       placeholder.append(b);
     }
@@ -194,38 +287,53 @@ function choose(i, automatic=true) {
   } else if (r?.kind==='photo' && [41,42].includes(r.photo_id)) picture(r);
   if (r && e.more) {
     const prior=entries.findIndex(x=>x.item===e.item && x.before===r.cursor);
-    $('next').append(button('上一次在哪？',()=>prior>=0?choose(prior):ask(offline()?
-      {items:[e.item],before:r.cursor}:{question:'查「'+e.item+'」在记录 '+r.cursor+' 之前的上一次位置。用该记录作为 before。'})));
-  } else if (r) $('next').append(node('span','没有更早的匹配记录','fine'));
+    $('next').append(button(t('上一次在哪？','Where was it before?'),()=>prior>=0?choose(prior):ask(offline()?
+      {items:[e.item],before:r.cursor}:{question:t('查「'+e.item+'」在记录 '+r.cursor+' 之前的上一次位置。用该记录作为 before。','Find the previous record for '+e.item+' using '+r.cursor+' as before.')})));
+  } else if (r) $('next').append(node('span',t('没有更早的匹配记录','No earlier matching record'),'fine'));
   const samePair=state.comparison?.status==='found' && state.comparison.item===e.item && state.comparison.anchor.cursor===r?.cursor;
-  if (r && !samePair) $('next').append(button('对比上一次',()=>ask({compare_with:{item:e.item,cursor:r.cursor}})));
+  if (r && !samePair) $('next').append(button(t('对比上一次','Compare with previous'),()=>ask({compare_with:{item:e.item,cursor:r.cursor}})));
   for (const name of e.choices || []) {
-    $('next').append(button('查 '+name,()=>ask(offline()?{items:[name]}:{question:'只查'+name+'的最后记录'})));
+    $('next').append(button(t('查 ','Find ')+name,()=>ask(offline()?{items:[name]}:{question:t('只查'+name+'的最后记录','Find the latest record for '+name+' only.')})));
   }
   lock(state.busy || pending);
   syncPhoto();
 }
 function displayQuestion(q) {
   return q.replace(/^查「(.+)」在记录 (photo|placement):(\d+) 之前的上一次位置。用该记录作为 before。$/,
-    (_,name,kind,id)=>name+' · '+(kind==='photo'?'照片':'位置记录')+' #'+id+' 之前');
+    (_,name,kind,id)=>name+' · '+(kind==='photo'?t('照片','Photo'):t('位置记录','Location note'))+' #'+id+t(' 之前',' · earlier'));
 }
-const phases={received:'已收到问题',processing:'等待 OpenClaw 选择工具',lookup:'正在查找记录',
-  returned:'工具已返回证据',answering:'OpenClaw 正在整理回答',done:'本轮查询完成',
-  note_pending:'补记草稿待确认',note_saved:'补记已写入',note_cancelled:'已停止补记',note_expired:'本轮补记已过期',
-  note_uncertain:'补记写入待核实',
-  no_tool:'本轮未调用查找工具',failed:'本轮未完成',timeout:'本轮查询超时'};
-const answerStatuses={no_evidence:'请查看证据卡中的查询结果。',
-  unavailable:'工具证据可继续查看，本轮回答暂未展示。',
-  unsupported:'有些说法无法从本轮记录核对，请以证据卡为准。'};
+const phases=()=>({
+  received:t('已收到问题','Question received'),
+  processing:t('等待 OpenClaw 选择工具','OpenClaw is choosing a tool'),
+  lookup:t('正在查找记录','Searching records'),
+  returned:t('工具已返回证据','Records received'),
+  answering:t('OpenClaw 正在整理回答','OpenClaw is preparing an answer'),
+  done:t('本轮查询完成','Search complete'),
+  note_pending:t('补记草稿待确认','Review the draft'),
+  note_saved:t('补记已写入','Note saved'),
+  note_cancelled:t('已停止补记','Note cancelled'),
+  note_expired:t('本轮补记已过期','Draft expired'),
+  note_uncertain:t('补记写入待核实','Check whether the note was saved'),
+  no_tool:t('本轮未调用查找工具','No search tool was called'),
+  failed:t('本轮未完成','Search incomplete'),
+  timeout:t('本轮查询超时','Search timed out')
+});
+const answerStatuses=()=>({
+  no_evidence:t('请查看证据卡中的查询结果。','Check the records below.'),
+  unavailable:t('工具证据可继续查看，本轮回答暂未展示。','The answer is unavailable. You can still review the records.'),
+  unsupported:t('有些说法无法从本轮记录核对，请以证据卡为准。','Some claims could not be verified. Please check the records.')
+});
 const evidenceNames={confirmed_view:'本人确认',auto_view:'自动识别',photo_mention:'照片提及',
   spoken:'口述',manual:'手动拍照'};
 function displayAnswer(text) {
-  return text.replace(/\*\*([^*\n]+)\*\*/g,'$1')
-    .replace(/(?:照片|图片)(?:编号|号)\s*[:：]?\s*(?:照片\s*)?(?:photo\s*:\s*|[#＃]\s*)(\d+)/gi,'照片 #$1')
+  // The English server already labels sources. Preserve ordinary words such as
+  // "spoken note" and "manual" in the owner's evidence.
+  const clean=text.replace(/\*\*([^*\n]+)\*\*/g,'$1').replace(/\n{2,}/g,'\n');
+  if(english()) return clean;
+  return clean.replace(/(?:照片|图片)(?:编号|号)\s*[:：]?\s*(?:照片\s*)?(?:photo\s*:\s*|[#＃]\s*)(\d+)/gi,'照片 #$1')
     .replace(/(?<![a-z0-9_])photo\s*:\s*(\d+)/gi,'照片 #$1')
     .replace(/(?<![a-z0-9_])(confirmed_view|auto_view|photo_mention|spoken|manual)(?![a-z0-9_])/g,
-      name=>evidenceNames[name])
-    .replace(/\n{2,}/g,'\n');
+      name=>evidenceNames[name]);
 }
 function clearComparison() {
   pairGeneration++;
@@ -243,16 +351,16 @@ function pairCard(title, row, message) {
   const card=node('article',undefined,'pair-card');
   const frame=node('div',undefined,'pair-photo');
   const caption=node('div',undefined,'caption');
-  caption.append(node('h3',title),node('p',row?(row.detail||row.name||'没有位置描述'):message));
+  caption.append(node('h3',title),node('p',row?(row.detail||row.name||t('没有位置描述','No location recorded')):message));
   if(row) caption.append(node('p',stamp(row)+'　'+source(row),'fine'));
   card.append(frame,caption);
   if(row?.kind==='photo' && live()) {
     const hidden=node('div',undefined,'photo-placeholder');
-    hidden.append(node('strong','原图已隐藏'),node('span',source(row)+'　'+stamp(row),'fine'));
-    const view=button('查看这张',async()=>{
+    hidden.append(node('strong',t('原图已隐藏','Photo hidden')),node('span',source(row)+'　'+stamp(row),'fine'));
+    const view=button(t('查看这张','Show photo'),async()=>{
       const current=pairGeneration, turn=state.turn, controller=new AbortController();
       pairRequests.add(controller);
-      view.disabled=true; view.textContent='正在取图…';
+      view.disabled=true; view.textContent=t('正在取图…','Loading photo…');
       try {
         const blob=await api('/photo',{id:row.photo_id,turn},controller.signal);
         if(current!==pairGeneration || turn!==state.turn || controller.signal.aborted) return;
@@ -261,12 +369,12 @@ function pairCard(title, row, message) {
         const display=node('div',undefined,'actual'), img=node('img');
         img.src=url; img.alt=row.detail; display.append(img);
         frame.replaceChildren(display);
-        frame.append(node('span','相机原图','badge'));
+        frame.append(node('span',t('相机原图','Camera photo'),'badge'));
         const clean=pointOverlay(display,img,row,frame);
         if(clean) pairPointCleanups.add(clean);
       } catch(err) {
         if(current===pairGeneration && !controller.signal.aborted) {
-          status(err.message); view.disabled=false; view.textContent='重试取图';
+          status(err.message); view.disabled=false; view.textContent=t('重试取图','Retry photo');
         }
       } finally {pairRequests.delete(controller);}
     },'primary');
@@ -274,7 +382,7 @@ function pairCard(title, row, message) {
     hidden.append(view); frame.append(hidden);
   } else if (row?.kind==='photo' && [41,42].includes(row.photo_id)) {
     frame.append(node('div',undefined,'scene'+(row.photo_id===42?' latest':'')),
-      node('span','AI 场景示意','badge'));
+      node('span',t('AI 场景示意','AI illustration'),'badge'));
   }
   return card;
 }
@@ -285,11 +393,11 @@ function renderComparison() {
   clearComparison(); pairSignature=signature;
   if(!data) return;
   $('comparison').hidden=false;
-  $('pairTitle').textContent='对比'+data.item+'的两次记录';
-  const message=data.status==='searching'?'正在用这条记录的游标往前查…':
-    data.status==='no_earlier'?'没有更早记录。':labels[data.status]||'本轮没有返回可对比的旧记录。';
-  $('pairCards').append(pairCard(data.automatic?'最近一次':'所选记录',data.anchor,''),
-    pairCard(data.automatic?'再上一次':'更早一次',data.earlier,message));
+  $('pairTitle').textContent=t('对比'+data.item+'的两次记录','Two records for '+data.item);
+  const message=data.status==='searching'?t('正在用这条记录的游标往前查…','Looking back from this record…'):
+    data.status==='no_earlier'?t('没有更早记录。','No earlier record.'):labels()[data.status]||t('本轮没有返回可对比的旧记录。','No earlier record was returned for comparison.');
+  $('pairCards').append(pairCard(data.automatic?t('最近一次','Most recent'):t('所选记录','Selected record'),data.anchor,''),
+    pairCard(data.automatic?t('再上一次','Previous'):t('更早一次','Earlier record'),data.earlier,message));
   if(showingPair()) {
     clearImage();
     $('next').replaceChildren();
@@ -299,23 +407,23 @@ function renderComparison() {
 function renderTrace() {
   $('steps').replaceChildren();
   for(const {request,result,started,finished} of state.calls) {
-    const names=Array.isArray(request.items)?request.items.join('、'):'';
+    const names=Array.isArray(request.items)?request.items.join(separator()):'';
     const anchors=(request.before||[]).filter(x=>/^(photo|placement):\d+$/.test(x))
-      .map(x=>x.replace('photo:','照片 #').replace('placement:','位置记录 #'));
-    const action=anchors.length?'从 '+anchors.join('、')+' 往前找':'查最近记录';
+      .map(x=>x.replace('photo:',t('照片 #','Photo #')).replace('placement:',t('位置记录 #','Location note #')));
+    const action=anchors.length?t('从 '+anchors.join(separator())+' 往前找','Look back from '+anchors.join(separator())):t('查最近记录','Find the latest record');
     const step=node('li',action+' · '+names);
     if(!offline()) {
       step.prepend('pine_recall　');
       const count=(result?.results||[]).reduce((n,item)=>n+(item.records?.length||0),0);
-      const info=!result?(state.busy?'等待工具返回':'工具未返回'):
-        result.status==='ok'?'返回 '+count+' 条记录':labels[result.status]||'查询未完成';
-      step.append(node('span',' · '+info+(finished===undefined?'':' · '+(finished-started).toFixed(1)+' 秒')));
+      const info=!result?(state.busy?t('等待工具返回','Waiting for the tool'):t('工具未返回','No tool result')):
+        result.status==='ok'?t('返回 '+count+' 条记录',count+' record'+(count===1?'':'s')):labels()[result.status]||t('查询未完成','Search incomplete');
+      step.append(node('span',' · '+info+(finished===undefined?'':' · '+(finished-started).toFixed(1)+t(' 秒',' s'))));
       step.append(node('code','items '+JSON.stringify(request.items||[])+'　before '+JSON.stringify(request.before||[])));
     }
     $('steps').append(step);
   }
   $('trace').hidden=!state.calls.length;
-  $('traceTitle').textContent=(offline()?'本机查询':'OpenClaw 工具调用')+' '+state.calls.length+' 次';
+  $('traceTitle').textContent=(offline()?t('本机查询','Local searches'):t('OpenClaw 工具调用','OpenClaw tool calls'))+t(' '+state.calls.length+' 次',' · '+state.calls.length);
 }
 function renderChecklist() {
   const rows=state.checklist||[];
@@ -327,7 +435,7 @@ function renderChecklist() {
       const index=entries.findIndex(entry=>entry.item===row.evidence_item && entry.row);
       if(index>=0) {choose(index);$('content').scrollIntoView({block:'start'});}
     },'check-jump');
-    item.append(name,node('span',checklistStatuses[row.status]||checklistStatuses.unchecked,
+    item.append(name,node('span',checklistStatuses()[row.status]||checklistStatuses().unchecked,
       'check-status '+row.status));
     return item;
   }));
@@ -336,19 +444,21 @@ let noteWorking=false;
 async function noteAction(path,data) {
   if(noteWorking) return false;
   noteWorking=true;
+  lock(state.busy || pending);
   renderNote();
   try {
     const updated=await api(path,data);
-    if(updated.revision>=state.revision) render(updated);
+    if(updated.revision<state.revision) return false;
+    render(updated);
     return true;
   }
   catch(error) {status(error.message);return false;}
-  finally {noteWorking=false; renderNote();}
+  finally {noteWorking=false; renderNote(); lock(state.busy || pending);}
 }
 function renderNote() {
   const note=state.note||{};
   $('noteEntry').hidden=!note.available;
-  $('noteEntry').textContent=note.enabled?'补记位置':note.target==='相机设备记忆库'?'允许设备口述追加':'开启补记演练';
+  $('noteEntry').textContent=note.enabled?t('补记位置','Add a note'):note.target_kind==='live'?t('允许设备口述追加','Enable camera notes'):t('开启补记演练','Try adding a note');
   $('noteOff').hidden=!note.enabled;
   $('noteOff').disabled=noteWorking;
   $('noteProposal').hidden=!note.pending&&!note.notice&&!note.warning;
@@ -357,24 +467,24 @@ function renderNote() {
   else if(note.warning) $('noteDetails').append(node('p',note.warning));
   if(note.receipt) {
     const receipt=note.receipt;
-    const number=receipt.cursor.replace('placement:','位置记录 #');
-    $('noteDetails').append(node('p',receipt.item+' · '+receipt.place+' · '+note.target+' · '+number+' · 口述','fine'),
-      button('查回这条补记',()=>noteAction('/note-check',{token:receipt.token})));
+    const number=receipt.cursor.replace('placement:',t('位置记录 #','Location note #'));
+    $('noteDetails').append(node('p',receipt.item+' · '+receipt.place+' · '+note.target+' · '+number+t(' · 口述',' · Spoken note'),'fine'),
+      button(t('查回这条补记','Verify saved note'),()=>noteAction('/note-check',{token:receipt.token})));
   }
   if(note.pending) {
     const {item,place,prior,token}=note.pending;
-    $('noteDetails').append(node('p',note.attempted?'设备写入结果待核实':'pine_note_memory · 仅生成草稿，尚未写入','fine'),
+    $('noteDetails').append(node('p',note.attempted?t('设备写入结果待核实','Camera write needs verification'):t('pine_note_memory · 仅生成草稿，尚未写入','pine_note_memory · Draft only. Nothing saved yet.'),'fine'),
       node('p',item+' · '+place),
-      node('p','写入目标 · '+note.target,'fine'),
-      node('p',prior?'追加为口述位置，旧记录保留 · '+stamp(prior)+' · '+prior.detail:'待确认的口述位置','fine'));
+      node('p',t('写入目标 · ','Save to · ')+note.target,'fine'),
+      node('p',prior?t('追加为口述位置，旧记录保留 · ','Add a spoken correction and keep the original · ')+stamp(prior)+' · '+prior.detail:t('待确认的口述位置','Spoken location awaiting confirmation'),'fine'));
     const choices=node('div',undefined,'actions');
-    const yes=button(note.attempted?'用同一确认号重试':'确认补记',()=>noteAction('/note-confirm',{token}),
+    const yes=button(note.attempted?t('用同一确认号重试','Retry with the same confirmation ID'):t('确认补记','Confirm and save'),()=>noteAction('/note-confirm',{token}),
       note.attempted?'':'primary');
-    const no=button(note.attempted?'停止重试':'取消补记',()=>noteAction('/note-cancel',{token}));
+    const no=button(note.attempted?t('停止重试','Stop retrying'):t('取消补记','Cancel note'),()=>noteAction('/note-cancel',{token}));
     yes.disabled=no.disabled=state.busy||noteWorking;
     choices.append(yes,no);
     if(note.attempted) {
-      const check=button('先查这次写入',()=>noteAction('/note-check',{token}),'primary');
+      const check=button(t('先查这次写入','Check this write first'),()=>noteAction('/note-check',{token}),'primary');
       check.disabled=noteWorking;
       choices.prepend(check);
     }
@@ -382,32 +492,40 @@ function renderNote() {
   }
 }
 function render(next) {
-  const first=!state, newTurn=first || next.turn!==state.turn;
+  // A second tab can switch away and back between polls. Reset photo consent
+  // even when the final language looks unchanged.
+  const languageChanged=!state || next.lang!==state.lang || next.language_epoch!==state.language_epoch;
+  const newTurn=languageChanged || next.turn!==state.turn;
   const changed=newTurn || next.revision!==state.revision;
   state=next;
-  if(first) setup();
+  if(languageChanged) setup();
   $('progress').hidden=offline() || !state.question;
   if(!offline() && state.question) {
-    const phase=phases[state.stage] || '';
+    const phase=phases()[state.stage] || '';
     if($('phase').textContent!==phase) $('phase').textContent=phase;
-    $('elapsed').textContent=state.seconds.toFixed(1)+' 秒';
+    $('elapsed').textContent=state.seconds.toFixed(1)+t(' 秒',' s');
   }
   if(!changed) return;
   const paired=state.comparison?.status==='found' && state.answer_status==='unsupported';
-  if(!state.busy && state.question) status(state.error || (paired?'已列出两次记录，请按时间和来源核对。':
-    answerStatuses[state.answer_status]) || '');
+  if(!state.busy && state.question) status(state.error || (paired?t('已列出两次记录，请按时间和来源核对。','Compare the times and sources of these two records.'):
+    answerStatuses()[state.answer_status]) || '');
   else if(state.busy) status('');
   $('answer').hidden=offline() || !state.answer;
   $('answerText').textContent=displayAnswer(state.answer || '');
   const toolClarification=state.answer_status==='tool_clarification';
-  $('answerTitle').textContent=toolClarification?'工具澄清':'OpenClaw 建议';
-  $('answerSource').textContent=toolClarification?'来自 pine_recall 的查询结果。':'依据本轮历史线索整理，请核对证据卡。';
+  $('answerTitle').textContent=toolClarification?t('工具澄清','Tool clarification'):t('OpenClaw 建议','OpenClaw answer');
+  $('answerSource').textContent=toolClarification?t('来自 pine_recall 的查询结果。','From pine_recall search results.'):t('依据本轮历史线索整理，请核对证据卡。','Based on historical records. Check the evidence cards.');
+  if(state.answer_status==='tool_summary') {
+    $('answerTitle').textContent=t('工具记录','From pine_recall');
+    $('answerSource').textContent=t('模型回答无法核对，已改为展示工具记录。',
+      'Model wording could not be verified. Showing tool records.');
+  }
   renderTrace();
   renderComparison();
   renderChecklist();
   renderNote();
-  $('modelActivity').textContent=state.model_received?'本轮已收到 ModelBest 的 MiniCPM5 响应。':
-    offline()?'本轮使用本机演练数据。':'本轮尚无模型响应记录。';
+  $('modelActivity').textContent=state.model_received?t('本轮已收到 ModelBest 的 MiniCPM5 响应。','ModelBest returned a MiniCPM5 response for this request.'):
+    offline()?t('本轮使用本机演练数据。','This request used local sample data.'):t('本轮尚无模型响应记录。','No model response recorded for this request yet.');
   const completed=state.calls.filter(call=>call.result);
   const signature=JSON.stringify(completed);
   if(!newTurn && signature===evidenceSignature) {
@@ -417,22 +535,22 @@ function render(next) {
   const previous=newTurn?0:selected;
   entries=[];
   for(const {request,result} of completed) {
-    const names=Array.isArray(request.items)?request.items.join('、'):'';
-    if(result.status!=='ok') entries.push({item:names,message:labels[result.status]||'查询未完成'});
+    const names=Array.isArray(request.items)?request.items.join(separator()):'';
+    if(result.status!=='ok') entries.push({item:names,message:labels()[result.status]||t('查询未完成','Search incomplete')});
     (result.results||[]).forEach((item,j)=>{
       const base={item:item.item,more:item.more,before:request.before?.[j],status:item.status,choices:item.choices,moreChoices:item.more_choices,generic:item.generic_record_present};
-      if (!item.records?.length) entries.push({...base,message:labels[item.status]||'需要确认物品'});
+      if (!item.records?.length) entries.push({...base,message:labels()[item.status]||t('需要确认物品','Item needs clarification')});
       for(const row of item.records||[]) entries.push({...base,row});
     });
   }
   $('content').hidden=!entries.length || showingPair();
-  $('heading').textContent=state.checklist?.length?'出门前找这 '+state.checklist.length+' 件东西':
-    displayQuestion(state.question) || '查到的线索';
-  $('count').textContent=entries.length+' 项';
+  $('heading').textContent=state.checklist?.length?t('出门前找这 '+state.checklist.length+' 件东西','Packing list · '+state.checklist.length):
+    displayQuestion(state.question) || t('查到的线索','Matching records');
+  $('count').textContent=entries.length+t(' 项',' total');
   $('timeline').replaceChildren(...entries.map((e,i)=>{
     const b=button(undefined,()=>choose(i),'entry');
-    b.append(node('small',e.item+'　'+(e.row?stamp(e.row)+'　'+source(e.row):'查询结果')),
-      node('span',e.row?(e.row.detail||e.row.name||'缺少描述'):e.message));
+    b.append(node('small',e.item+'　'+(e.row?stamp(e.row)+'　'+source(e.row):t('查询结果','Search result'))),
+      node('span',e.row?(e.row.detail||e.row.name||t('缺少描述','No description')):e.message));
     return b;
   }));
   choose(entries[previous]?previous:0);
@@ -443,16 +561,19 @@ $('search').onsubmit=e=>{
   const q=$('q').value.trim();
   if (!q || !state) return;
   if (!offline()) return ask({question:q});
+  if (/^what did i just save\??$/i.test(q)) return ask({items:['recent photo item']});
   if (/^(我)?刚才(拍照)?记(下)?的(那件|那个)(东西|物品)?(放在|在)哪(里|儿)?(了|呢)?[？?]?$/.test(q))
-    return ask({items:['最近拍照记的物品']});
+    return ask({items:[t('最近拍照记的物品','recent photo item')]});
   const name=q.replace(/[？?。]+$/,'').replace(/^(帮我找一下|帮我找|我的)/,'').replace(/(放)?在哪(里|儿)?(了|呢)?$/,'');
-  const compare=/(最近|上)两次$/.test(name);
+  const compare=/(最近|上)两次$|^compare\s|\s(?:the )?last (?:two|2) times$/i.test(name);
   // Preserve spaces inside names such as Air Pods or work badge.
-  const items=name.replace(/(最近|上)两次$/,'').split(/[、，,]+/).map(x=>x.trim()).filter(Boolean);
+  const items=name.replace(/(最近|上)两次$|\s(?:the )?last (?:two|2) times$/i,'')
+    .replace(/^(?:where (?:are|is|were|was|did i leave)|find|compare)\s+(?:my\s+)?/i,'')
+    .split(/[、，,]+/).map(x=>x.trim()).filter(Boolean);
   ask({items,compare});
 };
 $('add').onclick=()=>{
-  $('item').value=entries[selected]?.item || '耳机';$('place').value='';$('formError').textContent='';
+  $('item').value=entries[selected]?.item || t('耳机','earbuds');$('place').value='';$('formError').textContent='';
   $('note').showModal();$('place').focus();
 };
 $('cancel').onclick=()=>$('note').close();
@@ -462,7 +583,7 @@ $('checklistEntry').onclick=()=>{
   $('checklistDialog').showModal();
 };
 $('checklistPreset').onchange=()=>{
-  const text=checklistPresets[$('checklistPreset').value];
+  const text=checklistPresets()[$('checklistPreset').value];
   if(text!==undefined) $('checklistText').value=checklistDraft=text;
 };
 $('checklistText').oninput=()=>{
@@ -472,9 +593,9 @@ $('checklistText').oninput=()=>{
 $('cancelChecklist').onclick=()=>$('checklistDialog').close();
 $('noteEntry').onclick=async()=>{
   if(!state.note.enabled && !await noteAction('/note-mode',{enabled:true})) return;
-  $('modelNoteIntro').textContent='OpenClaw 先准备草稿。只有你确认后才会向'+state.note.target+'追加口述位置。';
+  $('modelNoteIntro').textContent=t('OpenClaw 先准备草稿。只有你确认后才会向'+state.note.target+'追加口述位置。','OpenClaw drafts a note. Only your confirmation adds it to '+state.note.target+'.');
   $('notePriorLabel').hidden=!state.note.correction;
-  $('notePrior').replaceChildren(new Option('仅追加新位置',''));
+  $('notePrior').replaceChildren(new Option(t('仅追加新位置','Add a new location only'),''));
   if(state.note.correction) entries.forEach(e=>{
     if(e.row) $('notePrior').append(new Option(e.item+' · '+stamp(e.row)+' · '+source(e.row),e.row.cursor));
   });
@@ -496,10 +617,10 @@ $('checklistForm').onsubmit=e=>{
   ask({checklist:items});
 };
 $('save').onsubmit=e=>{e.preventDefault();ask({items:[$('item').value.trim()],place:$('place').value.trim(),compare:true});};
-$('reset').onclick=()=>{if(confirm('清除本次演练新增的位置，恢复最初样例？')){$('q').value='';ask({reset:true});}};
+$('reset').onclick=()=>{if(confirm(t('清除本次演练新增的位置，恢复最初样例？','Remove locations added in this demo and restore the original samples?'))){$('q').value='';ask({reset:true});}};
 $('close').onclick=()=>$('zoom').close();
 $('showPoster').onclick=()=>{
-  $('posterImage').src='/poster.jpg';
+  if(!english()) $('posterImage').src='/poster.jpg';
   $('posterDialog').showModal();
 };
 $('closePoster').onclick=()=>$('posterDialog').close();
@@ -533,7 +654,7 @@ async function poll(){
       if(!pending && (!state || next.revision>=state.revision)) {
         const recovered=!connected;
         connected=true; render(next);
-        if(recovered) {status(state.error || answerStatuses[state.answer_status] || ''); syncPhoto(); renderComparison();}
+        if(recovered) {status(state.error || answerStatuses()[state.answer_status] || ''); syncPhoto(); renderComparison();}
       }
     }
   } catch(e) {
@@ -541,7 +662,7 @@ async function poll(){
       connected=false;
       if(live()) {choose(selected); clearComparison(); pairSignature='';}
     }
-    status('本机会话不可用，请检查演示终端。');
+    status(t('本机会话不可用，请检查演示终端。','Local session unavailable. Check the demo terminal.'));
   }
   clearTimeout(pollTimer);
   pollTimer=setTimeout(poll,state?.busy?450:2200);

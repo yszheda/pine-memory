@@ -1,6 +1,20 @@
 # 用官方 OpenClaw 找东西
 
+## Try the English demo
+
+Open [现场演示](../../submission/现场演示.command) on the Mac and choose **6** for an offline sample, **7** for official OpenClaw with sample records, or **8** for read-only camera history. Modes 7 and 8 need the configured camera and network. Select **EN** in the browser header.
+
+1. Try **Compare two earbud locations**. Check how the second lookup uses the first photo's cursor. In the sample, photo #42 shows the yellow mug and #41 shows the blue notebook.
+2. Try **Find my earbuds, badge and umbrella**. The sample includes a photo, a spoken note and an item with no record.
+3. In camera mode, ask “What did I just save?” or use names such as “house keys”, “power bank” or “mug”. Open only photos you have permission to share.
+
+English search can match common Chinese item names. Original camera text and user-added notes stay in the recorded language. A result labeled **From pine_recall** summarizes the tool records when the model wording cannot be verified. Records describe the past.
+
+Switching language affects all tabs of this local session. It clears the current result, starts fresh conversation context and disables note entry. Finish any pending confirmation first. Saved notes remain in their original library. A new projection starts in Chinese.
+
 ## 浏览器投屏
+
+投屏页顶部可切换「中文 / EN」。同一会话的各标签页共用语言。切换后清除本轮结果、未确认草稿和临时授权，保留已写入的记忆。菜单 6、7 的预置样例可切换英文，真实相机记录和用户补记保留原文。投屏语言与相机设置独立。
 
 在 Mac 双击[现场演示](../../submission/现场演示.command)。使用 Wi-Fi 时先选 5 填相机当前地址。投屏只在这台 Mac 打开。结束时关闭页面，在终端按 Ctrl+C。若正在调用模型，等当前查询结束。
 

@@ -1,28 +1,35 @@
 import subprocess
+import textwrap
 import time
 
 from pathlib import Path
 
 from maix import app, image
 
+import app_locale
 import gallery
 import map_client
 import memory_store
 from observation import OBJECT_NAMES, center_object, decode_photo, jpeg_bytes
 
 
-def recent_names(db):
+def recent_names(db, language="zh"):
     rows = db.execute("""SELECT name FROM (
         SELECT item AS name, recorded_at AS stamp FROM placements
         UNION ALL SELECT s.name,c.captured_at FROM object_samples s JOIN captures c ON s.capture_id=c.id
     ) GROUP BY name ORDER BY max(stamp) DESC LIMIT 45""")
-    return list(dict.fromkeys([r[0] for r in rows if r[0]] +
-                              ["耳机", "钥匙", "工牌", "手机", "眼镜", "钱包", "雨伞", "水杯", "背包"]))
+    choices = ["耳机", "钥匙", "工牌", "手机", "眼镜", "钱包", "雨伞", "水杯", "背包"]
+    if language == "en":
+        choices = [app_locale.translate(language, value).lower() for value in choices]
+    return list(dict.fromkeys([r[0] for r in rows if r[0]] + choices))
 
 
 class HistoryUI:
     def __init__(self, demo):
         self.demo = demo
+
+    def label(self, text):
+        return app_locale.translate(getattr(self.demo, "language", "zh"), text)
 
     def screen(self, title, buttons, lines=(), photo=None, photo_area=None, left_preview=False):
         demo = self.demo
@@ -93,23 +100,26 @@ class HistoryUI:
                     value = suggest()
                     notice = "确认名称后保存，可用退格或清空修改"
                 except map_client.MapError as exc:
-                    notice = str(exc)
+                    notice = app_locale.select(self.demo, str(exc), "Could not suggest a name. Type one or retry.")
             elif len(value) < maximum:
                 value += " " if label == "空格" else label
         return None
 
     def learn(self, db, frame, captured_at):
         def suggest():
-            answer = map_client.describe(jpeg_bytes(center_object(frame)), prompt=
-                "请给画面中央最明显的单件物品起一个简短中文名称。仅输出名称，最多12个字。")
-            return answer.strip("。！？：\"“”《》")[:12]
+            english = app_locale.english(self.demo)
+            prompt = app_locale.select(self.demo,
+                "请给画面中央最明显的单件物品起一个简短中文名称。仅输出名称，最多12个字。",
+                "Name the single clearest item in the center. Return only a short English name, at most 24 characters.")
+            answer = map_client.describe(jpeg_bytes(center_object(frame)), prompt=prompt)
+            return answer.strip("。！？：\"“”《》.!?")[:24 if english else 12]
 
         # Show the same crop that the classifier will use, before saving anything.
         crop = center_object(frame)
-        names = recent_names(db)[:6]
+        names = recent_names(db, getattr(self.demo, "language", "zh"))[:6]
         while not app.need_exit():
             buttons = [("取消", 524, 8, 100, 50), ("自己输入或请云端取名", 306, 349, 292, 60)]
-            buttons.extend((name[:6], 306 + i % 2 * 151, 107 + i // 2 * 74, 141, 59)
+            buttons.extend((name[:12 if app_locale.english(self.demo) else 6], 306 + i % 2 * 151, 107 + i // 2 * 74, 141, 59)
                            for i, name in enumerate(names))
             choice = self.screen("给物品起名", buttons,
                 [(25, 83, "看看框里拍清楚了吗？"), (308, 72, "选常用名字，或自己起名"),
@@ -127,21 +137,22 @@ class HistoryUI:
             try:
                 capture_id = memory_store.teach(db, captured_at, jpeg_bytes(frame), name)
             except ValueError as exc:
-                return str(exc)
+                return app_locale.select(self.demo, str(exc), "Sample not saved. Check the photo and name.")
             print(f"Learned object sample capture={capture_id}", flush=True)
             return f"已记住「{name}」的样子 · 照片 #{capture_id}"
         return "已取消，未保存样本"
 
     def find(self, db):
-        names = recent_names(db)
+        language = getattr(self.demo, "language", "zh")
+        names = recent_names(db, language)
         if db.execute("SELECT 1 FROM view_links LIMIT 1").fetchone():
-            names.insert(0, "最近拍照记的物品")
+            names.insert(0, "recent photo item" if language == "en" else "最近拍照记的物品")
         page = 0
         while not app.need_exit():
             visible = names[page:page + 9]
             buttons = [("返回", 526, 6, 100, 52), ("语音问松果", 18, 366, 180, 61),
                        ("输入名字", 210, 366, 146, 61)]
-            buttons.extend((name[:9], 18 + i % 3 * 203, 110 + i // 3 * 76, 193, 62)
+            buttons.extend((name[:18 if language == "en" else 9], 18 + i % 3 * 203, 110 + i // 3 * 76, 193, 62)
                            for i, name in enumerate(visible))
             if page:
                 buttons.append(("上一页", 369, 366, 114, 61))
@@ -194,6 +205,9 @@ class HistoryUI:
                     source = f"自动识别 · 照片 #{row['photo_id']}"
                 if row.get("evidence") == "confirmed_view":
                     source = f"本人确认 · 照片 #{row['photo_id']}"
+                if app_locale.english(self.demo):
+                    source = (f"Photo #{row['photo_id']} · Description" if row["kind"] == "photo" and
+                              row.get("evidence") not in ("auto_view", "confirmed_view") else self.label(source))
                 lines.append((22, 80, row["time"][:19].replace("T", " ") + "   " + source))
                 detail = " ".join((row["detail"] or row["name"] or "没有位置描述").split())
                 if len(detail) > 140:
@@ -212,7 +226,9 @@ class HistoryUI:
                                item["status"], "暂时无法查询，请返回重试。")
                 lines.extend([(22, 112, message), (22, 178, "随身拍的照片可能还没有文字，可打开照片补识别。")])
                 buttons.append(("去看照片", 22, 360, 190, 62))
-            choice = self.screen(("更早的记录 · " if cursor else "找 ") + name[:12], buttons, lines)
+            title = app_locale.select(self.demo, "更早的记录 · " if cursor else "找 ",
+                                      "Earlier record · " if cursor else "Find ")
+            choice = self.screen(title + name[:22 if app_locale.english(self.demo) else 12], buttons, lines)
             if not choice:
                 trail.pop()
             elif choices:
@@ -257,7 +273,7 @@ class HistoryUI:
             for index, row in enumerate(rows[:5]):
                 y = 65 + index * 63
                 fallback = "随身拍 · 点开补识别" if row["source"] == "wear" else "尚无描述 · 点开补识别"
-                label = (row["description"] or fallback)[:16]
+                label = (row["description"] or self.label(fallback))[:34 if app_locale.english(self.demo) else 16]
                 buttons.append((f'#{row["id"]}  {row["captured_at"][5:16].replace("T", " ")}  {label}', 12, y, 616, 53))
             if not rows:
                 lines.append((20, 108, "没有匹配照片。口述位置请回首页点「找东西」。" if query else "还没有照片。返回后点取景画面拍第一张。"))
@@ -366,6 +382,7 @@ class HistoryUI:
                 page += -1 if buttons[selected][0] == "上一页" else 1
 
     def detail(self, db, row):
+        english = app_locale.english(self.demo)
         result = db.execute("SELECT jpeg FROM captures WHERE id=?", (row["id"],)).fetchone()
         try:
             frame = decode_photo(result[0]) if result is not None else None
@@ -375,7 +392,7 @@ class HistoryUI:
             self.screen("无法打开这张原始照片", [("返回", 548, 6, 80, 41)])
             return
         data = result[0]
-        detail = row["description"] or "照片已保存，暂无描述"
+        detail = row["description"] or self.label("照片已保存，暂无描述")
         can_describe = row["source"] in ("wear", "manual") and not row["description"]
         can_read = bool(row["description"])
         marked = None
@@ -394,20 +411,27 @@ class HistoryUI:
         place_frame = place_mark = None
         page, page_size = 0, 5 * 29
         while not app.need_exit():
-            start = page * page_size
+            if english:
+                wrapped = textwrap.wrap(detail, width=53)
+                start, used, total = 5 * page, 5, len(wrapped)
+            else:
+                start, used, total = page * page_size, page_size, len(detail)
             stamp = pointing[0] if showing_place else row["captured_at"]
             caption = ("所指位置" if showing_place else "所指物品") if paired else ""
             if row["source"] == "auto_view":
                 caption = "自动识别"
+            if english:
+                caption = self.label(caption)
             if pointing is not None and show_mark:
-                caption += " · 绿框为估计指向"
+                caption += " · " + self.label("绿框为估计指向")
             lines = [(16, 306, stamp.replace("T", " ") + "  " + caption)]
-            lines.extend((16, 337 + index * 27, detail[pos:pos + 29])
-                         for index, pos in enumerate(range(start, min(start + page_size, len(detail)), 29)))
+            visible = wrapped[start:start + used] if english else (
+                detail[pos:pos + 29] for pos in range(start, min(start + used, total), 29))
+            lines.extend((16, 337 + index * 27, value) for index, value in enumerate(visible))
             buttons = [("返回", 548, 6, 80, 41)]
             if page:
                 buttons.append(("前一页", 278, 6, 112, 41))
-            if start + page_size < len(detail):
+            if start + used < total:
                 buttons.append(("后一页", 414, 6, 112, 41))
             if can_describe:
                 buttons.append(("云端识别", 152, 6, 118, 41))
@@ -438,7 +462,8 @@ class HistoryUI:
             if buttons[selected][0] == "云端朗读":
                 if self.screen("发送描述文字给 VoxCPM2 朗读？",
                                [("取消", 80, 370, 170, 55), ("朗读", 370, 370, 170, 55)],
-                               photo=frame) == 1:
+                               [(18, 310, "将按这条描述的原始语言朗读。")]
+                               if english else (), photo=frame) == 1:
                     try:
                         self.demo.speak(detail, frame)
                     except (map_client.MapError, OSError, RuntimeError, subprocess.TimeoutExpired):
@@ -450,14 +475,14 @@ class HistoryUI:
                                photo=frame) == 1:
                     self.demo.draw("正在识别…")
                     try:
-                        detail = map_client.describe(data)
+                        detail = map_client.describe(data, map_client.ENGLISH_DESCRIPTION) if english else map_client.describe(data)
                         with db:
                             db.execute("UPDATE captures SET description=?,status='described' WHERE id=?",
                                        (detail, row["id"]))
                         can_describe = False
                         can_read = True
                     except map_client.MapError as exc:
-                        detail = str(exc)
+                        detail = app_locale.select(self.demo, str(exc), "照片识别失败。请检查连接后重试。")
                     page = 0
                 continue
             page += -1 if buttons[selected][0] == "前一页" else 1

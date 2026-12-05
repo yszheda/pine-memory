@@ -156,3 +156,29 @@ footer{margin-top:22px}
   footer{margin-top:8px}
   .caption{padding:14px 22px}
 }
+
+.languages{display:inline-flex;align-items:center;gap:2px;padding:3px;border:1px solid #7e9f90;border-radius:12px}
+.languages button{padding:4px 12px;font-size:15px;border:0;border-radius:8px;min-height:32px}
+.languages button:hover{background:#245c4c}
+.languages button[aria-pressed=true]{color:#123f34;background:#fff8e6}
+.languages button:focus-visible{outline-color:#ffdc85}
+html[lang=en] .brand small{display:none}
+html[lang=en] h1{font-family:Georgia,serif;letter-spacing:-.025em}
+html[lang=en] .intro .actions{flex-wrap:wrap}
+html[lang=en] .check-jump{overflow-wrap:anywhere;min-width:0}
+#englishJournal{background:#f8f6ef;padding:22px;margin:18px 0;border-radius:14px}
+#englishJournal h3{font:700 29px/1.2 Georgia,serif;margin:8px 0 18px}
+#englishJournal>div{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+#englishJournal figure{margin:0;background:white;padding:8px;border-radius:6px}
+#englishJournal .scene{height:auto;aspect-ratio:1}
+#englishJournal figcaption{padding:8px 0;font-size:15px}
+#englishJournal p:first-child{font-size:12px;letter-spacing:.13em}
+#englishJournal p:last-child{margin-top:14px;font:italic 18px Georgia,serif}
+@media(max-width:760px){
+  .bar{flex-wrap:wrap;gap:5px 10px;padding:9px 0}
+  .bar-controls{display:contents}
+  .languages{margin-left:auto}
+  #mode{order:3;text-align:left}
+  #photoOption{order:4;white-space:normal}
+  #englishJournal>div{grid-template-columns:1fr}
+}

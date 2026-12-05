@@ -53,11 +53,21 @@ def stream(path, clock):
         sys.stdout.buffer.flush()
 
 
-def probe(path, expected, *, legacy=False):
+def worker_peak(worker):
+    try:
+        return next(int(line.split()[1]) for line in Path(f"/proc/{worker.pid}/status").read_text().splitlines()
+                    if line.startswith("VmHWM:"))
+    except (OSError, StopIteration, ValueError):
+        return None
+
+
+def probe(path, expected, *, legacy=False, language="zh"):
     from wake import WakeListener
-    from stream_wake import ROOT as model_root
+    from stream_wake import ROOT as model_root, english_available
     if not (model_root / "lib/sherpa_onnx").is_dir():
         raise RuntimeError("Streaming model unavailable; refusing microphone fallback")
+    if language == "en" and (legacy or not english_available()):
+        raise RuntimeError("English model unavailable or legacy mode selected")
     with tempfile.TemporaryDirectory() as tmp:
         clock = Path(tmp) / "end.json"
         shim = Path(tmp) / "arecord"
@@ -68,7 +78,7 @@ def probe(path, expected, *, legacy=False):
         with patch.dict(os.environ, PATH=tmp + os.pathsep + os.environ["PATH"]):
             start = time.monotonic()
             listener = (WakeListener(allow_point=True) if legacy else
-                        WakeListener(allow_point=True, warm_point=True))
+                        WakeListener(allow_point=True, warm_point=True, language=language))
             worker = listener._process
             ready = None
             try:
@@ -86,14 +96,21 @@ def probe(path, expected, *, legacy=False):
                         found = "point" if listener.point_requested else "wake"
                         result = dict(expected=expected, found=found, startup_s=ready,
                                       after_speech_s=round(now-end, 3), input_lag_s=round(lag, 3))
+                        if language == "en":
+                            result["worker_peak_RSS_kib"] = worker_peak(worker)
                         print(json.dumps(result), flush=True)
                         if found != expected:
                             raise AssertionError("Unexpected action")
                         return
                     if expected == "none" and clock.exists():
                         end, _ = json.loads(clock.read_text())
-                        if now - end >= 32 and listener.ready:
-                            print("No match in 32 seconds", flush=True)
+                        wait = 4 if language == "en" else 32
+                        if now - end >= wait and listener.ready:
+                            if language == "en":
+                                print(json.dumps(dict(expected=expected, found="none", startup_s=ready,
+                                                      worker_peak_RSS_kib=worker_peak(worker))), flush=True)
+                            else:
+                                print(f"No match in {wait} seconds", flush=True)
                             return
                     time.sleep(.01)
                 raise AssertionError("Worker timed out")
@@ -106,9 +123,10 @@ if __name__ == "__main__":
     parser.add_argument("wav", type=Path)
     parser.add_argument("--expected", choices=["point", "wake", "none"], default="point")
     parser.add_argument("--legacy", action="store_true", help="Measure the 6.2 two-pass worker")
+    parser.add_argument("--english", action="store_true", help="Use a single English model with paced synthetic audio")
     parser.add_argument("--stream", type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.stream:
         stream(args.wav, args.stream)
     else:
-        probe(args.wav.resolve(strict=True), args.expected, legacy=args.legacy)
+        probe(args.wav.resolve(strict=True), args.expected, legacy=args.legacy, language="en" if args.english else "zh")

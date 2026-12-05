@@ -1,5 +1,6 @@
 """Strict local wake phrases with a single endpoint-aware streaming recognizer."""
 from collections import deque
+import re
 import sys
 import unicodedata
 
@@ -15,8 +16,17 @@ def command(text):
     return None
 
 
-def recognizer(root, files):
-    sys.path.insert(0, str(root / "lib"))
+def english_command(text):
+    words = " ".join(re.findall(r"[a-z']+", text.casefold()))
+    if words in ("hello pine", "hellopine"):
+        return "你好松果"
+    if words == "pine remember this here":
+        return "松果帮我记住这个放在这里"
+    return None
+
+
+def recognizer(root, files, *, library=None):
+    sys.path.insert(0, str(library or root / "lib"))
     from sherpa_onnx import OnlineRecognizer
 
     return OnlineRecognizer.from_transducer(
@@ -27,8 +37,9 @@ def recognizer(root, files):
 
 
 class OnePass:
-    def __init__(self, model):
+    def __init__(self, model, decide=None):
         self.model = model
+        self.decide = decide or command
         self.stream = None
         self.lead = deque(maxlen=8)  # Retain weak initial syllables in this worker only.
 
@@ -47,5 +58,5 @@ class OnePass:
             self.model.decode_stream(stream)
             if self.model.is_endpoint(stream):
                 self.stream = None
-                return command(self.model.get_result(stream))
+                return self.decide(self.model.get_result(stream))
         return None

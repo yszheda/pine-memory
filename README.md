@@ -1,5 +1,17 @@
 # Pine Memory · 松果记忆
 
+[English slides](submission/Pine-Memory-EN.pdf) · [PowerPoint](submission/Pine-Memory-EN.pptx) · [One-minute demo script](docs/DEMO_JUDGE_CARD_EN.md)
+
+Point to an object and tell Pine to remember where you left it. Later, OpenClaw can follow the photo history back one record at a time. Each result shows when the item was seen and where the evidence came from.
+
+**Try it in English on a Mac.** Run `python3 integrations/openclaw/showcase.py`, select **EN**, then choose **Compare two earbud locations**. This offline demo uses sample records and illustrations. For official OpenClaw, open [the launcher](submission/现场演示.command) and choose **7** for samples or **8** for camera records. Both require a connected, configured camera. The language switch preserves the original wording of personal records.
+
+**On the camera**, open **更多 → English**. When listening is ready, point and say **“Pine, remember this here.”** Wait for **“Saved.”** The first tone only acknowledges the request. For conversation, say **“Hello Pine”** or tap **Voice**. Try **“What can you see?”** and **“End conversation.”** To switch back, choose **More → 中文**.
+
+**切换语言**　相机在「更多」里选 English，Mac 投屏右上角单独选 EN。相机会记住语言，投屏重启默认中文。切换投屏语言前先处理未确认的草稿。要向海外评委展示英文位置描述，建议用英文重新记一件现场物品。
+
+For a fresh camera installation, run `sh scripts/install-wake.sh` on the board to install the Chinese runtime, then `sh scripts/install-wake.sh --english` for the English model. Only the selected recognizer runs. Allow about 13 seconds for a cold English start and wait for the blue listening indicator. If the spoken item name differs from yours, try **What did I just save?** on the projection.
+
 **指一下，记住东西放在哪儿。忘了就问 OpenClaw。** 松果 CAM 把物品、位置和当时的照片存到本机。你可以问「上一次呢？」让 OpenClaw 用最新记录的编号继续往前查，再打开原图核对。
 
 [一分钟看新版松果记忆](submission/Pine-Memory-60s.mp4) · [半分钟看 OpenClaw 实际操作](submission/Pine-Memory-OpenClaw.mp4) · [带旁白的项目介绍](submission/Pine-Memory.mp4) · [在线预览 PDF](submission/Pine-Memory.pdf) · [路演文稿](submission/Pine-Memory.pptx) · [现场脚本与验证记录](docs/HACKATHON.md)

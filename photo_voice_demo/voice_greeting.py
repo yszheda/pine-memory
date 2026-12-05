@@ -12,6 +12,10 @@ CACHE = Path("/root/.local/share/photo_voice_demo/voice-greeting-v1.wav")
 GREETING = "我在，绿灯亮后请说。"
 SAVED_CACHE = CACHE.with_name("voice-point-saved-v1.wav")
 SAVED_GREETING = "记住了。"
+ENGLISH_CACHE = CACHE.with_name("voice-greeting-en-v1.wav")
+ENGLISH_GREETING = "I'm listening. Speak when the light turns green."
+ENGLISH_SAVED_CACHE = CACHE.with_name("voice-point-saved-en-v1.wav")
+ENGLISH_SAVED_GREETING = "Saved."
 SPEAKER = "hw:CARD=Audio,DEV=1"
 MAX_SECONDS = 5
 

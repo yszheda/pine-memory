@@ -34,12 +34,13 @@ THRESHOLD = 0.24
 class WakeListener:
     """Run the blocking SDK calls outside the camera process."""
 
-    def __init__(self, *, allow_point=False, warm_point=False):
+    def __init__(self, *, allow_point=False, warm_point=False, language="zh"):
         self.reader = None
         self.command = None
         self._process = None
         self.allow_point = allow_point is True
         self.warm_point = self.allow_point and warm_point is True
+        self.language = "en" if language == "en" else "zh"
         self.listening = True
         self.ready = False
         self.retry_at = 0
@@ -71,6 +72,7 @@ class WakeListener:
                 command = "--listen-point" if self.allow_point else "--listen"
                 fds = [writer]
                 env = dict(os.environ, PINE_WAKE_FD=str(writer))
+                env["PINE_WAKE_LANGUAGE"] = self.language
                 if self.warm_point:
                     control, self.command = os.pipe()
                     os.set_blocking(self.command, False)
@@ -246,14 +248,19 @@ if __name__ == "__main__" and len(sys.argv) == 3 and sys.argv[1] in ("--listen",
     from stream_wake import POINT_KEYWORD, ROOT, listen as stream_listen, listen_warm
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
     parent = int(sys.argv[2])
+    language = os.environ.get("PINE_WAKE_LANGUAGE", "zh")
     if (ROOT / "lib/sherpa_onnx").is_dir():
         if "PINE_WAKE_CONTROL" in os.environ and sys.argv[1] == "--listen-point":
-            listen_warm(parent, int(os.environ["PINE_WAKE_CONTROL"]), heartbeat)
+            listen_warm(parent, int(os.environ["PINE_WAKE_CONTROL"]), heartbeat, language=language)
+            raise SystemExit(1)
+        if language == "en":
             raise SystemExit(1)
         matched = stream_listen(parent, heartbeat, checking=lambda active: heartbeat(b"P" if active else b"R"),
                                 allow_point=sys.argv[1] == "--listen-point")
         if matched == POINT_KEYWORD:
             raise SystemExit(POINT_MATCH)
     else:
+        if language == "en":
+            raise SystemExit(1)
         matched = listen(parent_pid=parent)
     raise SystemExit(MATCH if matched else 1)

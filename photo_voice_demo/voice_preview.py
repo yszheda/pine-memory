@@ -1,6 +1,9 @@
 """Live local view during audio chat. Only a requested still crosses the model boundary."""
 from datetime import datetime
+import textwrap
 import time
+
+import app_locale
 
 
 class Preview:
@@ -73,10 +76,17 @@ def draw(demo, image, preview, label, ready, pending, hands_free, buttons):
         hints = ["试着问松果","现在看到什么？","或指着物品说","记住这个放在这里"]
         if getattr(demo,"observer",None):
             hints.append("桌面观察已暂停")
-    for i,line in enumerate(hints):
-        demo.text(canvas,452,104+i*38,line,.77)
-    for i in range(0,len(label),9):
-        demo.text(canvas,452,60+i//9*21,label[i:i+9],.76)
+    if app_locale.english(demo):
+        labels = textwrap.wrap(app_locale.translate("en", label), width=18)[:2]
+        lines = [line for hint in hints for line in textwrap.wrap(app_locale.translate("en", hint), width=18)]
+        for i, line in enumerate(lines[:8]):
+            demo.text(canvas,452,109+i*24,line,.75)
+    else:
+        labels = [label[i:i+9] for i in range(0,len(label),9)]
+        for i,line in enumerate(hints):
+            demo.text(canvas,452,104+i*38,line,.77)
+    for i, line in enumerate(labels):
+        demo.text(canvas,452,60+i*21,line,.76)
     for text,rect in buttons:
         demo.button(canvas,text,*rect)
     demo.text(canvas,14,432,"问画面或指物识别时发单张给 ModelBest · 说「关闭对话」可退出",.75)
