@@ -1,0 +1,19 @@
+{
+  "id": "pine-recall",
+  "name": "Pine Memory",
+  "description": "Look up dated camera evidence",
+  "configSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+  },
+  "contracts": {
+    "tools": [
+      "pine_recall",
+      "pine_note_memory"
+    ]
+  },
+  "activation": {
+    "onStartup": true
+  }
+}

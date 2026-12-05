@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>松果记忆 · 找东西</title><link rel="icon" href="/icon.png"><link rel="stylesheet" href="/style.css"><script defer src="/app.js"></script></head>
+<body>
+<header><div class="wrap bar"><div class="brand"><img src="/icon.png" width="39" height="39" alt="">松果记忆 <small>Pine Memory</small></div><div class="bar-controls"><label id="photoOption" hidden title="仅本次投屏。对比中的原图需逐张打开。"><input type="checkbox" id="autoPhoto">本次单图自动显示</label><span id="mode">正在连接本机会话</span></div></div></header>
+<main class="wrap">
+<section class="intro"><div><p class="eyebrow">找东西</p><h1>上一次，放在哪儿了？</h1></div><div class="actions"><button id="reset" hidden>重置样例</button><button id="checklistEntry" type="button">出门清单</button><button id="noteEntry" type="button" hidden>开启补记演练</button><button id="noteOff" type="button" hidden>关闭补记</button><button id="add" class="gold" hidden>＋ 记个新位置</button></div></section>
+<form id="search"><input id="q" aria-label="查询物品" maxlength="300" required autocomplete="off" placeholder="输入物品名"><button class="primary">查记录</button></form>
+<div id="examples" class="examples"></div>
+<details id="challenge"><summary>考考松果</summary><p>松鼠会藏松果，换你考考它记得哪两处。</p><ol><li>选一件可以拍摄和展示的小物品。</li>
+<li>让松果记住两处位置，再把物品移走。</li><li>问 OpenClaw 上两次放在哪，按时间核对照片。</li></ol>
+<button id="showPoster" type="button">看回忆手账样例</button></details>
+<p id="notice" role="status"></p>
+<section id="progress" hidden aria-label="OpenClaw 调用进度"><div class="row"><span id="phase" role="status"></span><span id="elapsed"></span></div></section>
+<button id="reopenPair" hidden type="button">重新打开对比</button>
+<section id="comparison" hidden aria-labelledby="pairTitle">
+<div class="row"><h2 id="pairTitle">对比上一次</h2><button id="closePair" type="button">收起对比</button></div>
+<div id="pairCards"></div>
+</section>
+<section id="answer" hidden aria-labelledby="answerTitle"><h2 id="answerTitle">OpenClaw 建议</h2><p id="answerText"></p><p id="answerSource" class="fine"></p></section>
+<section id="checklistResult" hidden aria-labelledby="checklistTitle"><h2 id="checklistTitle">出门清单</h2><ul id="checklistItems"></ul></section>
+<section id="noteProposal" hidden aria-labelledby="noteTitle"><h2 id="noteTitle">口述补记</h2><div id="noteDetails"></div></section>
+<details id="trace" hidden><summary id="traceTitle">查看查询过程</summary><ol id="steps"></ol></details>
+<section id="content" hidden>
+<div class="evidence"><div id="visual"></div><div class="caption"><div id="source"></div><h2 id="detail"></h2><p id="hint"></p><div id="next"></div></div></div>
+<aside><div class="row"><h2 id="heading">查到的线索</h2><span id="count"></span></div><div id="timeline"></div><p class="fine">记录只说明当时的情况。物品可能已经移动。</p></aside>
+</section>
+<footer id="boundary"></footer>
+<details id="modelGuide"><summary>松果用了哪些模型？</summary>
+<p id="modelActivity">本页还没有收到模型响应。</p>
+<ul class="model-guide-list">
+<li><strong>MiniCPM-V 4.7 1B</strong>　普通拍照描述</li>
+<li><strong>MiniCPM-V 4.7 35B-A3B</strong>　指物位置识别和相机内看图</li>
+<li><strong>MiniCPM-o 5</strong>　相机双工对话与工具调用</li>
+<li><strong>MiniCPM5-15B-A2.5B</strong>　官方 OpenClaw 的查找和追问</li>
+<li><strong>VoxCPM2</strong>　保存回执和位置播报</li>
+</ul><p>以上是项目已验证的模型能力。唤醒、选帧、手部关键点和 SQLite 保存在相机端处理。</p>
+</details>
+</main>
+<dialog id="note"><form id="save"><h2>你把它放在哪儿了？</h2><p>模拟一次口述。只有本次离线演练能看到这条记录。</p><p id="formError" role="alert"></p><label>物品<input id="item" maxlength="48" required></label><label>新位置<input id="place" placeholder="例如，玄关的红色背包里" maxlength="120" required></label><div class="actions"><button type="button" id="cancel">取消</button><button class="primary">记住并查找</button></div></form></dialog>
+<dialog id="zoom"><button id="close">关闭大图</button><div id="large"></div></dialog>
+<dialog id="checklistDialog"><form id="checklistForm"><h2>出门清单</h2>
+<label>场景<select id="checklistPreset"><option value="demo">黑客松路演</option><option value="work">上班出门</option><option value="custom">自定义</option></select></label>
+<label>物品<textarea id="checklistText" required rows="5" maxlength="300" aria-describedby="checklistHint"></textarea></label>
+<p id="checklistHint">每行一件，最多六件。查的是最后留下的线索。</p>
+<p id="checklistError" role="alert"></p>
+<div class="actions"><button id="cancelChecklist" type="button">取消</button><button class="primary">查清单</button></div>
+</form></dialog>
+<dialog id="modelNoteDialog"><form id="modelNoteForm"><h2>补记一个位置</h2>
+<p id="modelNoteIntro"></p>
+<label>物品<input id="noteItem" required maxlength="24"></label>
+<label>新位置<input id="notePlace" required maxlength="48"></label>
+<label id="notePriorLabel">关联记录<select id="notePrior"></select></label><p id="modelNoteError" role="alert"></p>
+<div class="actions"><button id="closeModelNote" type="button">取消</button><button class="primary">准备补记</button></div>
+</form></dialog>
+<dialog id="posterDialog"><h2>回忆手账样例</h2><p>预制的合成样例，用于展示回忆排版。</p>
+<img id="posterImage" alt="松果记忆的回忆手账样例"><button id="closePoster" type="button">关闭手账</button></dialog>
+</body></html>

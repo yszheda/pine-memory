@@ -1,0 +1,11 @@
+[Unit]
+Description=Pineacam memory tools for O5 Harness
+After=local-fs.target
+
+[Service]
+ExecStart=/usr/bin/env python3 /maixapp/apps/photo_voice_demo/voice_memory.py
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

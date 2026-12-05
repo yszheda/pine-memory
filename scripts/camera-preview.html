@@ -1,0 +1,107 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>松果记忆 · 相机交互预览</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#153e33;background:#f8f6ef;font:17px/1.6 "PingFang SC",sans-serif}
+main{width:min(94%,1000px);margin:5vh auto}header,nav{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+header{justify-content:space-between;border-bottom:1px solid #ccd3c8;padding-bottom:16px}header b{font-size:22px}
+section{display:grid;grid-template-columns:minmax(0,660px) 1fr;gap:34px;margin-top:32px}
+#device{border:10px solid #27322e;border-radius:22px;overflow:hidden;align-self:start;box-shadow:0 10px 26px #16372c21}
+#screen{position:relative;aspect-ratio:4/3;background:#0d1b2a;color:white;container-type:inline-size}
+#screen>*{position:absolute;white-space:nowrap;line-height:1.2}
+button{font:inherit;border:1px solid #819a89;border-radius:9px;background:none;color:inherit;padding:7px 12px;cursor:pointer}
+button:hover{background:#e1ece4}#screen button{padding:0;border:1px solid #5de9b7;border-radius:0}
+#screen button:hover{background:#195846}#screen button:disabled{opacity:.52;cursor:default;background:none}
+.photo{background:url('../integrations/openclaw/screen/scene.png') right center/200% auto no-repeat}
+#screen .photo{border:0}.frame{border:2px solid #5de9b7;pointer-events:none}
+h1{font-size:25px;line-height:1.35;margin:0}small{color:#506659}nav{margin-top:26px}
+@media(max-width:840px){section{grid-template-columns:1fr;gap:18px}main{margin:18px auto}}
+#speech{display:grid;gap:7px}#speech button{text-align:left;font-size:15px;padding:8px 10px}
+#speech{margin-bottom:14px}#speech button:first-child{background:#175541;color:white}
+.liveItem,.livePlace{background:center/cover no-repeat url('../examples/pointing/item.jpg')}
+.livePlace{background-image:url('../examples/pointing/place.jpg')}
+</style>
+<main><header><b>松果记忆　Pine Memory</b><span>相机交互预览 · 640 × 480</span></header>
+<section><div id="device"><div id="screen"></div></div><aside><h1>指一下，说一句</h1><p id="tip" aria-live="polite"></p><div id="speech"></div><button onclick="go('home')">回到首页</button><p><small>预览假设已开启唤醒。这是离线走查，使用合成记录和 AI 示意图。菜单来自应用代码，语音、照片详情和息屏为简化示意。灰色按钮未模拟。不会拍照、录音或修改设备。</small></p></aside></section>
+<nav>快速体验 <button onclick="jump('voice')">免触对话</button><button onclick="jump('point')">记这里</button><button onclick="jump('find')">找上一次</button><button onclick="jump('auto')">自动拍照</button><button onclick="jump('more')">教它认物</button><button onclick="jump('permit')">语音免确认</button></nav></main>
+<script>
+const pages=/*SCREENS*/;
+const screenBox=document.querySelector('#screen');let trail=[],allowed=false,watching=false,timer,recent;
+let point, savedPoint;
+function jump(key){trail=['home'];go(key)}
+function box(tag,x,y,w,h,text,size=20,cls=''){
+ const el=document.createElement(tag);el.className=cls;el.textContent=text;
+ Object.assign(el.style,{left:x/6.4+'%',top:y/4.8+'%',width:w?w/6.4+'%':'auto',height:h?h/4.8+'%':'auto',fontSize:size/6.4+'cqw'});
+ screenBox.append(el);return el;
+}
+function go(key){
+ clearInterval(timer);
+ if(key.endsWith('Saved')){recent=key.slice(0,-5);savedPoint=point}
+ if(key==='allow'){allowed=true;key='home'}
+ if(key==='request')key=allowed?'countdown':'confirmDesk';
+ if(key==='resume')key=watching?'desk':'home';
+ if(key==='home'||key==='desk'){trail=[];watching=key==='desk'}
+ if(key==='stopped')watching=false;
+ if(key==='back'){trail.pop();key=trail.pop()||'home'}
+ trail.push(key);const p=pages[key];screenBox.replaceChildren();document.querySelector('#tip').textContent=p.tip;
+ const speech=document.querySelector('#speech');speech.replaceChildren();
+ if(p.speech){
+  if(p.scene.startsWith('live'))box('div',8,12,432,324,'',20,p.scene);
+  for(const [phrase,target] of p.speech){
+   const b=document.createElement('button');b.textContent='模拟说「'+phrase+'」';b.onclick=()=>go(target);speech.append(b);
+  }
+ }
+ for(const [label,target] of p.examples||[]){
+  const b=document.createElement('button');b.textContent=label;b.onclick=()=>go(target);speech.append(b);
+ }
+ if(['view','sample'].includes(p.scene)){
+  const photo=box('button',0,102,640,326,'',20,p.scene==='view'?'liveItem':'photo');photo.ariaLabel='点取景画面';photo.onclick=()=>go(p.scene==='sample'?'names':'yellow');
+  if(p.scene==='sample')box('div',200,120,240,240,'',20,'frame');
+ }
+ if(p.scene==='point'){
+  const photo=box('button',80,58,480,360,'',20,'photo');photo.ariaLabel='选择耳机或杯子';
+  photo.onclick=e=>{
+   const r=photo.getBoundingClientRect();
+   point=e.detail?[(e.clientX-r.left)/r.width,(e.clientY-r.top)/r.height]:[.25,.6];
+   go(point[0]<.45?'buds':'cup');
+  };
+ }
+ if(['buds','cup'].includes(p.scene)){
+  const saved=key.endsWith('Saved'), review=key.endsWith('Review');
+  const original=key.endsWith('Original');
+  const w=review?220:saved?264:original?320:352,h=w*.75,x=(640-w)/2,y=review?48:60;
+  box('div',x,y,w,h,'',20,'photo');
+  const [px,py]=(original?savedPoint:point)??[p.scene==='buds'?.24:.69,.6];
+  const dx=Math.max(0,w*px-w*.069),dy=Math.max(0,h*py-w*.069);
+  if(!saved)box('div',x+dx,y+dy,Math.min(w,w*px+w*.069)-dx,Math.min(h,h*py+w*.069)-dy,'',20,'frame');
+ }
+ if(p.scene==='crop')box('div',21,122,258,258,'',20,'photo');
+ if(['confirm','yellow','blue'].includes(p.scene)){
+  const el=box('div',190,64,260,232,'',20,'photo');if(p.scene==='blue')el.style.backgroundPosition='left center';
+ }
+ box('span',16,10,0,0,p.title,24);
+ for(const [x,y,t] of p.lines)box('span',x,y,0,0,t,y===438?24:20);
+ if(key==='countdown'){
+  let left=4;const label=box('span',120,215,0,0,'4 秒后开启桌面观察',32);
+  timer=setInterval(()=>{if(--left<=0)go('desk');else label.textContent=left+' 秒后开启桌面观察'},1000);
+ }
+ if(allowed && ['home','desk'].includes(key))box('span',502,70,0,0,'观察免确认',20);
+ let buttons=p.buttons;
+ if(key==='find'&&recent){
+  const grid=buttons.filter(b=>b[2]>=110&&b[2]<366);
+  const names=[['最近拍照记的物品',recent+'Recall'],[recent==='buds'?'黑色耳机盒':'黄色杯子',recent+'Recall'],...grid.map(b=>[b[0],b[5]])];
+  buttons=buttons.filter(b=>!grid.includes(b)).concat(grid.map((b,i)=>[names[i][0],...b.slice(1,5),names[i][1]]));
+ }
+ for(const [t,x,y,w,h,target] of buttons){
+  const el=box('button',x,y,w,h,t,h>=50&&t.length*24<=w-18?24:20);
+  el.disabled=!target;el.onclick=()=>go(target);
+  if(target==='toggleMark')el.onclick=()=>{
+   const marker=screenBox.querySelector('.frame');
+   marker.hidden=!marker.hidden;el.textContent=marker.hidden?'看选点':'隐藏绿框';
+  };
+  if(key==='more' && target==='permit' && allowed){
+   el.textContent='关闭免确认';el.onclick=()=>{allowed=false;go('resume')};
+  }
+ }
+}
+go('home');
+</script></html>
