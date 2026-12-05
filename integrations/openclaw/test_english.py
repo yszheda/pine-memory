@@ -48,12 +48,12 @@ class EnglishProjection(unittest.TestCase):
         screen.submit({"lang": "en"})
         for place in ("Booth #12 desk", "Room #402"):
             screen.submit({"items": ["badge"], "place": place})
-            items = screen.calls[0]["result"]["results"]
             reply = english.summary(screen.calls)
             self.assertIn(place, reply)
-            self.assertTrue(english.verified(reply, items))
-            for fake in (" #99", " photo #99"):
-                self.assertFalse(english.verified(reply.replace(place, place + fake), items))
+            self.assertEqual(public_reply(cli_output(reply), screen.calls, lang="en"), (reply, "shown"))
+            for fake in (" #99", " photo #99", " 照片 #99"):
+                altered = reply.replace(place, place + fake)
+                self.assertEqual(public_reply(cli_output(altered), screen.calls, lang="en"), ("", "unsupported"))
 
     def test_localized_followup_and_length_error(self):
         screen = Showcase("offline", db=self.db)

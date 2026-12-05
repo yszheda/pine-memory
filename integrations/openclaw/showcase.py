@@ -259,11 +259,12 @@ def public_reply(stdout, calls, lang="zh"):
     if not reply or len(reply) > 1200 or PRIVATE_TEXT.search(reply) or any(
             not (char.isprintable() or char == "\n") for char in reply):
         return unavailable
+    # English validates whole evidence lines, where a bare # may identify a room.
+    if lang == "en":
+        return (reply, "shown") if english.verified(reply, items) else ("", "unsupported")
     ids = {str(row["photo_id"]) for row in records if row.get("photo_id")}
     if not set(PHOTO_REFERENCE.findall(unicodedata.normalize("NFKC", reply))) <= ids:
         return fallback or ("", "unsupported")
-    if lang == "en":
-        return (reply, "shown") if english.verified(reply, items) else ("", "unsupported")
     # A disclaimer such as “可能现在不在” is safe. Concrete current-location
     # claims should stay off the projection, where evidence is historical.
     for clause in CLAUSES.split(reply):
