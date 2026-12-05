@@ -11,7 +11,7 @@
 
 ## One minute on stage
 
-**0–12 seconds.** “Who here has ever lost their earbuds on the way out? I saved one spot earlier. Could you pick a second spot for me?”
+**0–12 seconds.** “Squirrels hide pinecones. I hide my earbuds from myself. Pine remembers the first spot. Who wants to pick the second?”
 
 Point and say “Pine, remember this here” or use the tested touch path. Wait for the spoken confirmation. The first tone only means the camera heard the request.
 
