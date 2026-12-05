@@ -113,11 +113,11 @@ class ViewRequestTest(unittest.TestCase):
 
 
 class ViewDialogTest(unittest.TestCase):
-    def simulate(self, commands, *, tap=None, fault=None, stopped=True, fails_stop=False):
+    def simulate(self, commands, *, tap=None, fault=None, stopped=True, fails_stop=False, language="zh"):
         now = [10]
         steps = []
         labels = []
-        request = desk_voice.ObservationRequest(hands_free=True, remember_view=True)
+        request = desk_voice.ObservationRequest(hands_free=True, remember_view=True, language=language)
         process = Mock()
         process.poll.side_effect = lambda: 1 if fault == "disconnect" and now[0] >= 13 else None
 
@@ -137,13 +137,17 @@ class ViewDialogTest(unittest.TestCase):
                 return "已退出取景"
 
         demo = Demo()
+        demo.language = language
         demo.touch.read.side_effect = lambda: tap(now[0]) if tap else (0, 0, False)
         app = SimpleNamespace(need_exit=lambda: now[0] >= 18)
         maix = SimpleNamespace(app=app, image=Mock())
 
         @contextmanager
         def tools(folder, **options):
-            self.assertEqual(options, {"hands_free": True, "remember_view": True, "observation": True})
+            expected = {"hands_free": True, "remember_view": True, "observation": True}
+            if language == "en":
+                expected["language"] = "en"
+            self.assertEqual(options, expected)
             yield request
 
         def start(unit, _):
@@ -215,6 +219,12 @@ class ViewDialogTest(unittest.TestCase):
         voice.show_status(demo, image, "已登记取景请求", True, "remember_view", True)
         self.assertEqual([call.args[1] for call in demo.button.call_args_list], ["去取景", "取消"])
         self.assertTrue(any("对准物品和周围参照物" in call.args[3] for call in demo.text.call_args_list))
+
+    def test_english_view_handoff_reports_desk_stop_failure(self):
+        commands = {11: ["stop", {"action": "prepare", "utterance": "Please remember this item here."}]}
+        result, steps, _ = self.simulate(commands, tap=lambda t: (150, 360, t == 13), fails_stop=True, language="en")
+        self.assertEqual(steps, [("stop_o5",), ("observe", False)])
+        self.assertEqual(result, "Could not stop desk watch. Camera view was not opened.")
 
 
 class ViewConfigurationTest(unittest.TestCase):

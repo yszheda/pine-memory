@@ -50,6 +50,35 @@ class Navigation(unittest.TestCase):
             self.assertEqual(self.demo.switch_language(), "已切换到中文")
         self.assertEqual(self.demo.label("语音对话"), "语音对话")
 
+    def test_english_long_saved_notice_keeps_the_gap_before_the_pin_button(self):
+        self.demo.language = "en"
+        self.demo.screen = Mock()
+        self.demo.background, self.demo.accent = Mock(), Mock()
+        frame = Mock()
+        frame.width.return_value, frame.height.return_value = 640, 480
+        status = "Saved. " + "W" * 29 + " is beside the yellow mug."
+        with patch.object(self.main, "label_width", side_effect=lambda text: len(text) * 20):
+            self.demo.draw(status, "Another long " + "W" * 29, frame=frame, preview=True)
+        lines = [call for call in frame.draw_string.call_args_list if call.args[0] == 18]
+        self.assertTrue(lines[0].args[2].startswith("Saved."))
+        self.assertTrue(any("yellow mug" in call.args[2] for call in lines))
+        for call in lines:
+            x, _, text = call.args[:3]
+            self.assertLessEqual(x + len(text) * 20 * call.kwargs["scale"], self.main.PIN_LEFT - 14)
+        self.assertEqual(self.main.preview_action(500, 450, self.demo.header_buttons()), "remember_view")
+
+    def test_english_wear_wakeup_localizes_the_prefix_and_voice_outcome(self):
+        self.demo.language = "en"
+        self.demo.draw = Mock()
+        self.demo.preview = Mock(side_effect=[("wear", None), ("exit", None)])
+        self.demo.wear_capture = Mock(return_value="wake_voice")
+        with patch.object(self.main, "device_busy", return_value=nullcontext()), \
+                patch.object(self.main.memory_store, "connect", return_value=Mock()), \
+                patch.object(self.main.voice_session, "run", return_value="语音已结束") as voice:
+            self.demo.run_main()
+        voice.assert_called_once_with(self.demo, wake_triggered=True)
+        self.assertEqual(self.demo.preview.call_args.args[1], "Wear Capture stopped · Voice ended")
+
     def test_english_photo_detail_localizes_marker_and_preserves_the_original_text(self):
         import view_memory
         self.demo.language = "en"

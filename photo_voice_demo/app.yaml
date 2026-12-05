@@ -1,7 +1,7 @@
 id: photo_voice_demo
 name: Pine Memory
 name[zh]: 松果记忆
-version: 6.3.1
+version: 6.3.2
 icon: icon.png
 desc: Record, learn, and look up objects seen by the camera.
 desc[zh]: 指着物品说话记位置，清楚就保存，不确定再问，也可触屏点选。

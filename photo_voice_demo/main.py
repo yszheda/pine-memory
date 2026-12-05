@@ -33,6 +33,7 @@ SAMPLE_RATE = 48000
 SPEAKER = "hw:CARD=Audio,DEV=1"
 POINT_LOOK_TIMEOUT = 22
 PLAYBACK_LEAD = bytes(SAMPLE_RATE // 2)
+PIN_LEFT = 455
 
 
 @lru_cache(maxsize=256)
@@ -169,7 +170,7 @@ def play_pcm(pcm, touch):
 
 
 def preview_action(x, y, buttons, panel_top=422):
-    if 455 <= x < 632 and 427 <= y < 479 and any(b[3] == "find" for b in buttons):
+    if PIN_LEFT <= x < 632 and 427 <= y < 479 and any(b[3] == "find" for b in buttons):
         return "remember_view"
     if 60 <= y < 102 or y >= panel_top:
         return None
@@ -442,7 +443,8 @@ class Demo:
                                  size, size, self.accent, 2)
         pin = preview and not self.teaching
         status, detail = self.label(status), self.label(detail)
-        line_width = (34 if pin else max(20, (self.width - 36) // 12)) if app_locale.english(self) else (
+        english = app_locale.english(self)
+        line_width = (29 if pin else max(20, (self.width - 36) // 12)) if english else (
             17 if pin else max(10, (self.width - 36) // 24))
         lines = textwrap.wrap(status, width=line_width)
         if len(lines) > 4:
@@ -451,13 +453,17 @@ class Demo:
         panel_height = max(58 if pin else 0, 20 + 32 * (len(lines) + bool(detail)))
         y = self.height - panel_height if frame is not None else (self.height - panel_height) // 2
         canvas.draw_rect(0, y, self.width, panel_height, self.background, -1)
+        text_left = 18
+        # Keep wide glyphs on the text side, even in a 29-character line.
+        text_width = PIN_LEFT - text_left - 14
         for index, line in enumerate(lines):
-            canvas.draw_string(18, y + 9 + index * 32, line, image.COLOR_WHITE, font=FONT_NAME)
+            scale = min(1.0, text_width / max(1, label_width(line))) if english and pin else 1.0
+            canvas.draw_string(text_left, y + 9 + index * 32, line, image.COLOR_WHITE, scale=scale, font=FONT_NAME)
         if pin:
-            self.button(canvas, "记这里", 455, 427, 177, 52)
+            self.button(canvas, "记这里", PIN_LEFT, 427, 177, 52)
         if detail:
-            canvas.draw_string(18, y + 9 + len(lines) * 32, detail, self.accent,
-                               scale=0.8, font=FONT_NAME)
+            scale = min(0.8, text_width / max(1, label_width(detail))) if english and pin else 0.8
+            canvas.draw_string(text_left, y + 9 + len(lines) * 32, detail, self.accent, scale=scale, font=FONT_NAME)
         self.screen.show(canvas)
         if preview:
             # Match the visible status panel, including multi-line notices.
@@ -773,7 +779,8 @@ class Demo:
                             notice = self.quick_memory(notice[1])
                         elif notice == "wake_voice":
                             self.stop_wake()
-                            notice = "随身拍已停止 · " + voice_session.run(self, wake_triggered=True)
+                            prefix = app_locale.select(self, "随身拍已停止 · ", "Wear Capture stopped · ")
+                            notice = prefix + self.label(voice_session.run(self, wake_triggered=True))
                     elif action == "voice":
                         self.stop_wake()
                         notice = voice_session.run(self)

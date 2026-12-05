@@ -1,8 +1,10 @@
 import json
 from contextlib import closing
+from io import BytesIO
 from pathlib import Path
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
@@ -96,6 +98,35 @@ class EnglishCamera(unittest.TestCase):
             self.assertEqual(use("prepare", spoken)[1]["status"], "spoken_saved")
             storage.assert_called_once_with({"item": "black badge", "location": "in the outer pocket of the work bag", "evidence": "spoken"})
         self.assertEqual(use("finish", "End conversation.")[1]["status"], "ending")
+
+    def test_cancel_and_spoken_busy_are_english_on_the_tool_wire(self):
+        def post(observation, path, args):
+            observation.ready(True)
+            handler = desk_voice.ObservationHandler.__new__(desk_voice.ObservationHandler)
+            handler.path = path
+            handler.server = SimpleNamespace(authorization=b"Bearer fixture", observation=observation)
+            body = json.dumps(args).encode()
+            handler.headers = {"Authorization": "Bearer fixture", "Content-Length": str(len(body))}
+            handler.rfile, handler.wfile = BytesIO(body), BytesIO()
+            handler.send_response = Mock()
+            handler.send_header = handler.end_headers = Mock()
+            handler.do_POST()
+            return handler.send_response.call_args.args[0], json.loads(handler.wfile.getvalue())
+
+        preview = desk_voice.ObservationRequest(remember_view=True, language="en")
+        status, response = post(preview, "/remember_view", {"action": "cancel"})
+        self.assertEqual((status, response["status"], response["message"]),
+                         (200, "cancelled", "Camera request cancelled."))
+
+        finger = finger_memory.Session(language="en")
+        speech = desk_voice.ObservationRequest(remember_view=True, finger=finger, language="en")
+        speech._spoken_busy = True
+        status, response = post(speech, desk_voice.SPOKEN_PATH, {"item": "keys", "location": "on the desk"})
+        self.assertEqual((status, response["saved"], response["message"]),
+                         (409, False, "The previous spoken note is still saving."))
+        status, response = post(speech, "/remember_view", {"action": "prepare", "utterance": "Remember this here."})
+        self.assertEqual((status, response["status"], response["message"]),
+                         (409, "busy", "The previous spoken note is still saving. Wait before starting a photo memory."))
 
     def test_english_quick_save_commits_long_location_and_real_provenance(self):
         shot = finger_memory.Shot("2026-12-05T09:00:00+08:00", b"\xff\xd8fixture\xff\xd9")

@@ -513,7 +513,8 @@ def run(demo, *, wake_triggered=False, clarification=None):
         return message + app_locale.select(demo, " · 播报未完成", " · audio did not finish")
     if isinstance(action, desk_voice.ViewHandoff) and not app.need_exit():
         if action.stop_observation and update_observation(demo, False) is None:
-            return "未能关闭桌面观察 · 未进入取景"
+            return app_locale.select(demo, "未能关闭桌面观察 · 未进入取景",
+                                     "Could not stop desk watch. Camera view was not opened.")
         if not stopped or result != "语音已结束":
             return "语音服务尚未安全退出 · 未进入取景"
         try:
